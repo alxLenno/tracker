@@ -7,6 +7,8 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
+from route_filter import filter_route
+
 from flask import Flask, jsonify, request, render_template
 
 
@@ -68,6 +70,8 @@ def create_app(config=None):
                 payload = {**payload, **gps, "speed": gps.get("speed_kmh")}
                 if not gps.get("fix"):
                     continue
+            if payload.get("gps_fix") is False:
+                continue
             lat, lon = payload.get("latitude"), payload.get("longitude")
             if (type(lat) not in (int, float) or type(lon) not in (int, float)
                     or not math.isfinite(lat) or not math.isfinite(lon)
@@ -77,13 +81,14 @@ def create_app(config=None):
                 "device_id": str(payload.get("device_id", "unknown")),
                 "latitude": lat, "longitude": lon,
                 "battery": payload.get("battery"), "speed": payload.get("speed"),
+                "quality": {k: payload.get(k) for k in ("hdop", "satellites", "fix_age_ms")},
             }))
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
             devices = db.execute("""SELECT d.device_id, d.last_seen, d.gps_fix,
                 d.uptime_ms, t.payload FROM devices d LEFT JOIN device_telemetry t
                 ON t.device_id=d.device_id ORDER BY d.device_id""").fetchall()
         now = datetime.now(timezone.utc)
-        response = jsonify(points=points, motion=motion, devices=[{
+        response = jsonify(points=filter_route(points), motion=motion, devices=[{
             "device_id": device, "last_seen": seen, "gps_fix": bool(fix),
             "uptime_ms": uptime,
             "telemetry": json.loads(raw) if raw is not None else {},

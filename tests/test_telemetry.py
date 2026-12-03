@@ -47,6 +47,22 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(devices["b"]["telemetry"]["pressure"], 1000)
         self.assertEqual(len(data["points"]), 1)
 
+    def test_route_quality_filter_preserves_raw_readings_and_telemetry(self):
+        good = {"device_id": "a", "gps": {"fix": True, "latitude": -1.2,
+                "longitude": 36.8, "hdop": 1.5, "satellites": 7}}
+        bad = {"device_id": "a", "gps": {"fix": True, "latitude": -1.1,
+               "longitude": 36.9, "hdop": 12, "satellites": 3},
+               "imu": {"rms_movement": .1}}
+        self.send(good)
+        self.send(bad)
+        data = self.read()
+        self.assertEqual(len(data["points"]), 1)
+        self.assertEqual(data["points"][0]["latitude"], -1.2)
+        self.assertEqual(data["devices"][0]["telemetry"], bad)
+        self.assertEqual(len(data["motion"]), 1)
+        with sqlite3.connect(self.database) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM readings").fetchone()[0], 2)
+
     def test_existing_database(self):
         with sqlite3.connect(self.database) as db:
             db.execute("DROP TABLE device_telemetry")
