@@ -49,7 +49,9 @@ def filter_route(points):
                     releases.pop(device, None)
                     continue
                 # A single speed or vibration spike must not release the anchor.
-                moving_imu = number(point.get('motion_rms')) and point['motion_rms'] > .015
+                moving_imu = (number(point.get('motion_rms')) and point['motion_rms'] > .015 and
+                              number(point.get('speed')) and point['speed'] > 3 and
+                              number(quality.get('hdop')) and 0 < quality['hdop'] <= 3)
                 moving_gps = number(point.get('speed')) and point['speed'] > 6
                 if not (moving_imu or moving_gps):
                     releases.pop(device, None)

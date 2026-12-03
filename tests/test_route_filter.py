@@ -67,8 +67,8 @@ class RouteFilterTest(unittest.TestCase):
 
     def test_motion_releases_stationary_anchor_after_confirmation(self):
         points = [dict(self.point(), motion_rms=.005),
-                  dict(self.point(15, 40, speed=4), motion_rms=.04),
-                  dict(self.point(30, 55, speed=4), motion_rms=.05)]
+                  dict(self.point(15, 40, speed=4, hdop=2), motion_rms=.04),
+                  dict(self.point(30, 55, speed=4, hdop=2), motion_rms=.05)]
         result = filter_route(points)
         self.assertEqual(len(result), 2)
         self.assertTrue(result[-1]['route_break'])
@@ -85,4 +85,16 @@ class RouteFilterTest(unittest.TestCase):
                   dict(self.point(30, 50, speed=1), motion_rms=.003),
                   dict(self.point(45, 60, speed=1), motion_rms=.05),
                   dict(self.point(60, 55, speed=1), motion_rms=.003)]
+        self.assertEqual(len(filter_route(points)), 1)
+
+    def test_repeated_stationary_vibration_does_not_become_gps_travel(self):
+        points = [dict(self.point(), motion_rms=.008)] + [
+            dict(self.point(i*15, north=20*i, speed=1.65, hdop=4.38), motion_rms=.017)
+            for i in range(1, 5)]
+        self.assertEqual(len(filter_route(points)), 1)
+
+    def test_poor_gps_quality_does_not_corroborate_vibration(self):
+        points = [dict(self.point(), motion_rms=.008)] + [
+            dict(self.point(i*15, north=20*i, speed=4.2, hdop=4.38), motion_rms=.03)
+            for i in range(1, 5)]
         self.assertEqual(len(filter_route(points)), 1)
