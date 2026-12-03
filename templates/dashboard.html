@@ -165,7 +165,7 @@ function draw(){
  const groups=new Map();
  const start=new Date();start.setHours(0,0,0,0);
  const cutoff=$('history-window').value==='hour'?Date.now()-3600000:$('history-window').value==='today'?start.getTime():-Infinity;
- const visiblePoints=points.filter(p=>Date.parse(p.received_at)>=cutoff);
+ const visiblePoints=points.filter(p=>Date.parse(p.last_observed_at||p.received_at)>=cutoff);
  for(const p of visiblePoints){if(!groups.has(p.device_id))groups.set(p.device_id,[]);groups.get(p.device_id).push(p);}
  const selected=$('device').value,ids=[...new Set([...groups.keys(),...devices.map(d=>d.device_id)])];
  renderDevicePicker(ids,ids.includes(selected)?selected:'');

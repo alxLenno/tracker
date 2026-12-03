@@ -44,3 +44,29 @@ class RouteFilterTest(unittest.TestCase):
         result = filter_route([self.point(0, 0, speed=5), self.point(15, 10, speed=5)])
         self.assertEqual(len(result), 2)
         self.assertFalse(result[1]['route_break'])
+
+    def test_quiet_stationary_drift_stays_anchored_across_long_gaps(self):
+        points = [dict(self.point(i*120, north=n, speed=1), motion_rms=.005)
+                  for i, n in enumerate([0, 30, -45, 75, 55, -60])]
+        result = filter_route(points)
+        self.assertEqual(len(result), 1)
+        self.assertEqual(result[0]['last_observed_at'], points[-1]['received_at'])
+        self.assertEqual(result[0]['received_at'], points[0]['received_at'])
+        self.assertNotIn('stationary_held', points[0])
+
+    def test_quiet_constant_speed_travel_is_not_frozen(self):
+        points = [dict(self.point(i*15, north=i*50, speed=12), motion_rms=.005)
+                  for i in range(5)]
+        self.assertEqual(len(filter_route(points)), 5)
+
+    def test_stationary_relocation_needs_three_agreeing_fixes(self):
+        points = [dict(self.point(i*15, north=n), motion_rms=.005)
+                  for i, n in enumerate([0, 200, 205, 210])]
+        result = filter_route(points)
+        self.assertEqual(len(result), 2)
+        self.assertTrue(result[1]['route_break'])
+
+    def test_motion_releases_stationary_anchor(self):
+        points = [dict(self.point(), motion_rms=.005),
+                  dict(self.point(15, 40, speed=4), motion_rms=.04)]
+        self.assertEqual(len(filter_route(points)), 2)

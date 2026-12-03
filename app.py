@@ -82,6 +82,7 @@ def create_app(config=None):
                 "device_id": str(payload.get("device_id", "unknown")),
                 "latitude": lat, "longitude": lon,
                 "battery": payload.get("battery"), "speed": payload.get("speed"),
+                "motion_rms": imu.get("rms_movement") if isinstance(imu, dict) else None,
                 "quality": {k: payload.get(k) for k in ("hdop", "satellites", "fix_age_ms")},
             }))
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
