@@ -59,14 +59,30 @@ class RouteFilterTest(unittest.TestCase):
                   for i in range(5)]
         self.assertEqual(len(filter_route(points)), 5)
 
-    def test_stationary_relocation_needs_three_agreeing_fixes(self):
-        points = [dict(self.point(i*15, north=n), motion_rms=.005)
-                  for i, n in enumerate([0, 200, 205, 210])]
+    def test_stationary_large_drift_and_false_speed_do_not_release_hold(self):
+        points = [dict(self.point(i*15, north=n, speed=speed), motion_rms=.003)
+                  for i, (n, speed) in enumerate([(0, .2), (30, 2.96), (150, 4.19),
+                                                 (180, 4.22), (220, 1.5), (225, 1)])]
+        self.assertEqual(len(filter_route(points)), 1)
+
+    def test_motion_releases_stationary_anchor_after_confirmation(self):
+        points = [dict(self.point(), motion_rms=.005),
+                  dict(self.point(15, 40, speed=4), motion_rms=.04),
+                  dict(self.point(30, 55, speed=4), motion_rms=.05)]
         result = filter_route(points)
         self.assertEqual(len(result), 2)
-        self.assertTrue(result[1]['route_break'])
+        self.assertTrue(result[-1]['route_break'])
 
-    def test_motion_releases_stationary_anchor(self):
-        points = [dict(self.point(), motion_rms=.005),
-                  dict(self.point(15, 40, speed=4), motion_rms=.04)]
+    def test_sustained_faster_travel_releases_even_with_quiet_imu(self):
+        points = [dict(self.point(), motion_rms=.005)] + [
+            dict(self.point(i*15, north=i*50, speed=12), motion_rms=.005)
+            for i in range(1, 4)]
         self.assertEqual(len(filter_route(points)), 2)
+
+    def test_single_vibration_or_speed_spike_does_not_release(self):
+        points = [dict(self.point(), motion_rms=.005),
+                  dict(self.point(15, 80, speed=20), motion_rms=.003),
+                  dict(self.point(30, 50, speed=1), motion_rms=.003),
+                  dict(self.point(45, 60, speed=1), motion_rms=.05),
+                  dict(self.point(60, 55, speed=1), motion_rms=.003)]
+        self.assertEqual(len(filter_route(points)), 1)

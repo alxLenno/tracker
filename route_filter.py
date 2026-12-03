@@ -17,13 +17,13 @@ def number(value):
 def quiet_fix(point):
     # Low vibration alone cannot distinguish rest from constant-speed travel.
     return (number(point.get('motion_rms')) and 0 <= point['motion_rms'] <= .015 and
-            number(point.get('speed')) and 0 <= point['speed'] <= 2.5)
+            number(point.get('speed')) and 0 <= point['speed'] <= 6)
 
 
 def filter_route(points):
     """Return display points, with route_break marking discontinuities per device."""
     result, anchors, pending, broken = [], {}, {}, set()
-    relocations = {}
+    releases = {}
     for point in points:
         device = point['device_id']
         quality = point.get('quality', {})
@@ -34,7 +34,7 @@ def filter_route(points):
         )):
             broken.add(device)
             pending.pop(device, None)
-            relocations.pop(device, None)
+            releases.pop(device, None)
             continue
         previous = anchors.get(device)
         point = dict(point, route_break=previous is None or device in broken)
@@ -42,22 +42,27 @@ def filter_route(points):
             elapsed = (datetime.fromisoformat(point['received_at']) -
                        datetime.fromisoformat(previous['received_at'])).total_seconds()
             distance = distance_m(previous, point)
-            if quiet_fix(previous) and quiet_fix(point) and elapsed >= 0:
-                if distance <= 100:
+            if quiet_fix(previous) and elapsed >= 0:
+                if quiet_fix(point):
                     previous['last_observed_at'] = point['received_at']
                     previous['stationary_held'] = True
-                    relocations.pop(device, None)
+                    releases.pop(device, None)
                     continue
-                # Permit a new stationary location only after three nearby fixes.
-                # Never draw a path from the old stationary anchor to the new one.
-                candidate, count = relocations.get(device, (None, 0))
+                # A single speed or vibration spike must not release the anchor.
+                moving_imu = number(point.get('motion_rms')) and point['motion_rms'] > .015
+                moving_gps = number(point.get('speed')) and point['speed'] > 6
+                if not (moving_imu or moving_gps):
+                    releases.pop(device, None)
+                    continue
+                candidate, count, kind = releases.get(device, (None, 0, None))
+                evidence = 'imu' if moving_imu else 'gps'
                 separation = ((datetime.fromisoformat(point['received_at']) -
                                datetime.fromisoformat(candidate['received_at'])).total_seconds()
                               if candidate else -1)
-                if candidate is None or distance_m(candidate, point) > 30 or not 0 < separation <= 90:
-                    candidate, count = point, 0
-                relocations[device] = (candidate, count + 1)
-                if count + 1 < 3:
+                if kind != evidence or not 0 < separation <= 90:
+                    count = 0
+                releases[device] = (point, count + 1, evidence)
+                if count + 1 < (2 if moving_imu else 3):
                     continue
                 point['route_break'] = True
             elif elapsed > 300 or elapsed < 0:
@@ -76,7 +81,7 @@ def filter_route(points):
                   not point['route_break']):
                 continue
         pending.pop(device, None)
-        relocations.pop(device, None)
+        releases.pop(device, None)
         broken.discard(device)
         anchors[device] = point
         result.append(point)
