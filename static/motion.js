@@ -1,4 +1,12 @@
 /* Window summaries, not reconstructed raw vibration or displacement. */
+// Provisional display threshold, not a measured sensor calibration.
+window.motionActivity = function (rms) {
+  const threshold = 0.015;
+  const valid = typeof rms === 'number' && Number.isFinite(rms) && rms >= 0;
+  const excess = valid ? Math.max(0, rms - threshold) : 0;
+  return {active: excess > 0, amplitude: Math.min(16, excess * 24), threshold};
+};
+const lastAnimatedMotion = new Map();
 window.drawMotion = function (devices, history, selected, connected) {
   const host = document.getElementById('motion');
   host.replaceChildren();
@@ -18,18 +26,24 @@ window.drawMotion = function (devices, history, selected, connected) {
     const scene = document.createElement('div'); scene.className = 'motion-scene';
     const model = document.createElement('div'); model.className = 'motion-model'; model.textContent = '▣';
     scene.append(model); section.append(scene);
+    const activity = window.motionActivity(imu.rms_movement);
+    const newReading = lastAnimatedMotion.get(device.device_id) !== device.last_seen;
+    lastAnimatedMotion.set(device.device_id, device.last_seen);
     // A bounded illustration of measured intensity, never physical displacement.
-    if (fresh && !matchMedia('(prefers-reduced-motion: reduce)').matches && imu.rms_movement > 0) {
-      const amplitude = Math.min(16, imu.rms_movement * 24);
-      model.animate([{transform:`translateX(${-amplitude}px) rotate(-3deg)`},
-        {transform:`translateX(${amplitude}px) rotate(3deg)`},
+    if (fresh && newReading && !matchMedia('(prefers-reduced-motion: reduce)').matches && activity.active) {
+      const amplitude = activity.amplitude;
+      const rotation = Math.min(3, amplitude / 4);
+      model.animate([{transform:`translateX(${-amplitude}px) rotate(${-rotation}deg)`},
+        {transform:`translateX(${amplitude}px) rotate(${rotation}deg)`},
         {transform:'translateX(0) rotate(0)'}], {duration:220, iterations:5});
     }
     const value = document.createElement('p'); value.className = 'motion-value';
     value.textContent = `${imu.rms_movement.toFixed(3)} g RMS · ${fresh ? 'latest' : 'last received'} · ${new Date(device.last_seen).toLocaleTimeString()}`;
     section.append(value);
     const note = document.createElement('p'); note.className = 'telemetry-empty';
-    note.textContent = 'Animation illustrates intensity; it does not reproduce the movement.'; section.append(note);
+    note.textContent = activity.active
+      ? 'Above display threshold. Animation illustrates intensity, not position.'
+      : 'Below 0.015 g display threshold · no movement indicated. Raw readings are retained.'; section.append(note);
     const samples = history.filter(p => p.device_id === device.device_id).slice(-120);
     for (const [field, label] of [['rms_movement','Movement intensity · g RMS'], ['peak_magnitude','Peak acceleration · g, includes gravity']]) {
       const heading = document.createElement('h4'); heading.textContent = label; section.append(heading);
