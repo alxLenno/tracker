@@ -9,7 +9,7 @@ class TelemetryTest(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.database = self.folder.name + "/tracker.db"
-        self.config = {"TESTING": True, "DATABASE": self.database, "TRACKER_API_KEY": "test-key"}
+        self.config = {"TESTING": True, "DATABASE": self.database, "TRACKER_API_KEY": "test-key", "PUBLIC_DEMO": False}
         self.client = create_app(self.config).test_client()
         self.headers = {"X-API-Key": "test-key"}
 
@@ -62,6 +62,17 @@ class TelemetryTest(unittest.TestCase):
         self.assertEqual(len(data["motion"]), 1)
         with sqlite3.connect(self.database) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM readings").fetchone()[0], 2)
+
+    def test_demo_reads_without_key_but_uploads_stay_protected(self):
+        self.send({"device_id": "demo", "latitude": 0, "longitude": 0})
+        client = create_app({**self.config, "PUBLIC_DEMO": True}).test_client()
+        self.assertEqual(client.get("/api/positions").status_code, 200)
+        self.assertEqual(client.post("/api/tracker", json={"device_id": "demo"}).status_code, 401)
+        page = client.get("/").get_data(as_text=True)
+        self.assertNotIn('<form id="connect">', page)
+        self.assertIn('const publicDemo=true;', page)
+        private_page = self.client.get("/").get_data(as_text=True)
+        self.assertIn('<form id="connect">', private_page)
 
     def test_existing_database(self):
         with sqlite3.connect(self.database) as db:

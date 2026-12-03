@@ -18,6 +18,7 @@ def create_app(config=None):
         TRACKER_API_KEY=os.environ.get("TRACKER_API_KEY"),
         DATABASE=os.environ.get("TRACKER_DATABASE", str(Path(__file__).with_name("tracker.db"))),
         MAX_CONTENT_LENGTH=64 * 1024,
+        PUBLIC_DEMO=os.environ.get("TRACKER_PUBLIC_DEMO", "1") == "1",
     )
     if config:
         app.config.update(config)
@@ -44,12 +45,12 @@ def create_app(config=None):
 
     @app.get("/")
     def dashboard():
-        return render_template("dashboard.html")
+        return render_template("dashboard.html", public_demo=app.config["PUBLIC_DEMO"])
 
     @app.get("/api/positions")
     def positions():
         supplied = request.headers.get("X-API-Key", "")
-        if not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
+        if not app.config["PUBLIC_DEMO"] and not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
             return jsonify(error="Unauthorized"), 401
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
             rows = db.execute("SELECT id, received_at, payload FROM readings ORDER BY id DESC LIMIT 5000").fetchall()
