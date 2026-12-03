@@ -1,0 +1,192 @@
+#define ENABLE_ERROR_STRING
+#define TINY_GSM_MODEM_SIM800
+#define TINY_GSM_RX_BUFFER 1024
+#include "uploader.h"
+#include "batch_protocol.h"
+#include <Arduino.h>
+#include <Preferences.h>
+#include <ESP_SSLClient.h>
+#include <TinyGsmClient.h>
+#include <time.h>
+#include <string.h>
+#include "../../include/tracker_ca.h"
+#include "../../include/tracker_config.h"
+
+static HardwareSerial GSM(1);
+QueueHandle_t uploadQueue = nullptr;
+constexpr char HOST[] = "tracker-production-87a1f764.up.railway.app";
+
+// Counts encrypted TCP bytes, including the TLS handshake. Carrier IP headers,
+// retransmissions and billing rounding are not visible through this interface.
+class MeteredClient : public TinyGsmClient {
+ public:
+  explicit MeteredClient(TinyGsm &modem) : TinyGsmClient(modem) {}
+  unsigned sent=0, received=0;
+  bool exhausted=false;
+  void resetMeter() { sent=received=0; exhausted=false; }
+  unsigned remaining() const { return MAX_EXCHANGE_BYTES-sent-received; }
+  size_t write(const uint8_t *buf, size_t size) override {
+    if (size > remaining()) { exhausted=true; return 0; }
+    const size_t n=TinyGsmClient::write(buf,size); sent+=n; return n;
+  }
+  size_t write(uint8_t byte) override { return write(&byte,1); }
+  int read(uint8_t *buf, size_t size) override {
+    if (!remaining()) { exhausted=true; return -1; }
+    const int n=TinyGsmClient::read(buf, size < remaining() ? size : remaining());
+    if (n>0) received+=n;
+    return n;
+  }
+  int read() override { uint8_t b; return read(&b,1)==1 ? b : -1; }
+  uint8_t connected() override { return exhausted ? 0 : TinyGsmClient::connected(); }
+};
+
+class DataBudget {
+  Preferences prefs;
+  bool opened=false, reserved=false;
+ public:
+  bool reserve(uint32_t epoch) {
+    if (!opened) opened=prefs.begin("trk-batch",false);
+    if (!opened || epoch < 1735689600UL) return false;
+    const uint32_t day=epoch/86400;
+    if (day > prefs.getULong("day",0)) {
+      // A partially completed rollover retains older usage, conservatively.
+      if (prefs.putULong("day",day)!=4 || prefs.putUInt("used",0)!=4 ||
+          prefs.putUInt("tries",0)!=4) return false;
+    }
+    const unsigned used=prefs.getUInt("used",0), tries=prefs.getUInt("tries",0);
+    if (tries>=DAILY_ATTEMPTS || used>DAILY_TCP_BYTES-MAX_EXCHANGE_BYTES) {
+      Serial.printf("[DATA] Budget pause: %u bytes reserved/used, %u attempts today.\n",used,tries);
+      return false;
+    }
+    if (prefs.putUInt("tries",tries+1)!=4 || prefs.putUInt("used",used+MAX_EXCHANGE_BYTES)!=4) return false;
+    reserved=true;
+    return true;
+  }
+  void settle(unsigned actual) {
+    if (!reserved) return;
+    const unsigned used=prefs.getUInt("used",DAILY_TCP_BYTES);
+    if (used>=MAX_EXCHANGE_BYTES) prefs.putUInt("used",used-MAX_EXCHANGE_BYTES+actual);
+    reserved=false;
+    Serial.printf("[DATA] Daily encrypted TCP: %u/%u bytes; attempts %u/%u.\n",
+                  prefs.getUInt("used",0),DAILY_TCP_BYTES,prefs.getUInt("tries",0),DAILY_ATTEMPTS);
+  }
+};
+
+static bool resolveEpoch(TinyGsm &modem, const CompactSample &last, uint32_t &epoch) {
+  if (last.epoch>=1735689600UL) { epoch=last.epoch+uint32_t(millis()-last.capturedAt)/1000; return true; }
+  int y,mo,d,h,mi,sec; float offset;
+  if (!modem.getNetworkTime(&y,&mo,&d,&h,&mi,&sec,&offset) || y<2025 || y>2100 ||
+      mo<1 || mo>12 || d<1 || d>31) return false;
+  struct tm utc={}; utc.tm_year=y-1900; utc.tm_mon=mo-1; utc.tm_mday=d;
+  utc.tm_hour=h; utc.tm_min=mi; utc.tm_sec=sec;
+  epoch=uint32_t(mktime(&utc)-time_t(offset*3600));
+  return true;
+}
+
+static void uploadTask(void *) {
+  TinyGsm modem(GSM);
+  MeteredClient transport(modem);
+  ESP_SSLClient https;
+  https.setClient(&transport); https.setCACert(TRACKER_CA);
+  https.setTimeout(60); https.setHandshakeTimeout(90); https.setBufferSizes(16384,1024);
+  DataBudget budget;
+  static CompactSample pending[BATCH_CAPACITY];
+  static uint8_t packet[6+20*BATCH_CAPACITY];
+  unsigned count=0, frozen=0;
+  uint32_t lastAttempt=0, sequence=0;
+  bool attempted=false, initialized=false;
+  char batchId[40], bootId[17];
+  snprintf(bootId,sizeof(bootId),"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
+  for (;;) {
+    Position incoming;
+    if (xQueueReceive(uploadQueue,&incoming,pdMS_TO_TICKS(1000))==pdTRUE) {
+      if (count<BATCH_CAPACITY) pending[count++]=compactSample(incoming);
+      else Serial.println("[DATA] Six-hour RAM backlog full; newest sample dropped.");
+    }
+    const uint32_t now=millis();
+    if (!count || (!attempted && now<125000UL) ||
+        (attempted && uint32_t(now-lastAttempt)<BATCH_INTERVAL_MS)) continue;
+    attempted=true; lastAttempt=now;
+    if (!initialized) {
+      if (!modem.init()) { Serial.println("[UPLOAD] Modem unavailable; next attempt in 3 hours."); continue; }
+      if (strlen(TRACKER_SIM_PIN)) modem.simUnlock(TRACKER_SIM_PIN);
+      initialized=true;
+    }
+    if (!modem.isNetworkConnected() && !modem.waitForNetwork(60000L)) {
+      Serial.println("[UPLOAD] No cellular registration; batch retained."); continue;
+    }
+    uint32_t epoch;
+    if (!resolveEpoch(modem,pending[count-1],epoch)) {
+      Serial.println("[UPLOAD] No verified clock; batch retained."); continue;
+    }
+    if (!budget.reserve(epoch)) continue;
+    transport.resetMeter();
+    bool acknowledged=false;
+    do {
+      if (!modem.isGprsConnected() && !modem.gprsConnect(TRACKER_APN,TRACKER_APN_USER,TRACKER_APN_PASSWORD)) {
+        Serial.println("[UPLOAD] GPRS failed; batch retained."); break;
+      }
+      if (!frozen) {
+        frozen=count;
+        memcpy(packet,"TRK1",4); put16(packet+4,frozen);
+        uint32_t previous=0;
+        bool valid=true;
+        for (unsigned i=0;i<frozen;++i) {
+          uint32_t sampleEpoch=pending[i].epoch;
+          if (!sampleEpoch) sampleEpoch=epoch-uint32_t(millis()-pending[i].capturedAt)/1000;
+          if (sampleEpoch<1735689600UL || sampleEpoch>epoch+300 || sampleEpoch<=previous) { valid=false; break; }
+          encodeRecord(packet+6+20*i,pending[i],sampleEpoch); previous=sampleEpoch;
+        }
+        if (!valid) { frozen=0; Serial.println("[UPLOAD] Invalid sample clock; batch retained for inspection."); break; }
+        snprintf(batchId,sizeof(batchId),"%s-%lu",bootId,(unsigned long)++sequence);
+      }
+      https.setX509Time(epoch);
+      if (!https.connect(HOST,443)) { Serial.println("[UPLOAD] Verified TLS failed; batch retained."); break; }
+      const unsigned bodyBytes=6+20*frozen;
+      https.print("POST /api/tracker/batch HTTP/1.1\r\nHost: "); https.print(HOST);
+      https.print("\r\nContent-Type: application/octet-stream\r\nX-API-Key: "); https.print(TRACKER_API_KEY);
+      https.print("\r\nX-Device-ID: "); https.print(TRACKER_DEVICE_ID);
+      https.print("\r\nX-Batch-ID: "); https.print(batchId);
+      https.print("\r\nConnection: close\r\nContent-Length: "); https.print(bodyBytes); https.print("\r\n\r\n");
+      if (https.write(packet,bodyBytes)!=bodyBytes) { Serial.println("[UPLOAD] Incomplete batch write; retained."); break; }
+      https.flush();
+      String status;
+      const uint32_t started=millis();
+      while (uint32_t(millis()-started)<60000 && status.length()<160) {
+        if (https.available()) {
+          const int ch=https.read(); if (ch=='\n') break;
+          if (ch>=0 && ch!='\r') status+=char(ch);
+        } else { if (!https.connected()) break; vTaskDelay(pdMS_TO_TICKS(10)); }
+      }
+      acknowledged=status.startsWith("HTTP/1.1 201") || status.startsWith("HTTP/1.0 201") ||
+                   status.startsWith("HTTP/1.1 204") || status.startsWith("HTTP/1.0 204");
+      Serial.printf("[UPLOAD] %s; records=%u payload=%u bytes.\n",status.c_str(),frozen,bodyBytes);
+      // Drain the small acknowledgement headers so traffic metering includes them.
+      const uint32_t drainStarted=millis();
+      while (uint32_t(millis()-drainStarted)<3000 && https.connected()) {
+        while (https.available()) https.read();
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+    } while (false);
+    https.stop();
+    const unsigned actual=transport.sent+transport.received;
+    Serial.printf("[DATA] Exchange TX=%u RX=%u total=%u encrypted bytes%s.\n",transport.sent,transport.received,actual,
+                  transport.exhausted ? " (limit reached)" : "");
+    budget.settle(actual);
+    if (acknowledged) {
+      memmove(pending,pending+frozen,(count-frozen)*sizeof(CompactSample));
+      count-=frozen; frozen=0;
+      Serial.println("[UPLOAD] Batch stored; next upload in 3 hours. Samples continue each minute.");
+    }
+  }
+}
+
+void uploaderInit() {
+  GSM.setRxBufferSize(8192);
+  GSM.begin(9600,SERIAL_8N1,14,13);
+  uploadQueue=xQueueCreate(8,sizeof(Position));
+  if (!uploadQueue || xTaskCreate(uploadTask,"tracker-batch",24576,nullptr,0,nullptr)!=pdPASS) {
+    Serial.println("[UPLOAD] Batch task allocation failed."); while(true) delay(1000);
+  }
+  Serial.println("[DATA] 20-byte minute samples; 3-hour batches; 90 KB/day encrypted TCP ceiling, 8 attempts/day.");
+}

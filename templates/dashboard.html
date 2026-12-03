@@ -37,7 +37,7 @@
 <div class="metric"><small>Devices in history</small><strong id="count">—</strong></div>
 <section class="telemetry-panel"><h2>Live telemetry</h2><div id="telemetry"><p class="telemetry-empty">Connect to see all reported fields.</p></div></section>
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
-<footer>Markers show the latest accepted position in the selected period. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved.</footer>
+<footer>Markers show the latest accepted position in the selected period. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. Batched devices sample each minute and upload every three hours; displayed paths can lag.</footer>
 </aside><section class="views" aria-label="Tracker views">
 <div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button></div>
 <div id="map-panel" role="tabpanel" aria-labelledby="map-tab"><div id="map" aria-label="Tracker location map"></div></div>
@@ -73,7 +73,9 @@ function fit(){if(layers.getLayers().length)map.fitBounds(layers.getBounds(),{pa
 function deviceState(device){
  if(!device)return 'unknown';
  const seen=Date.parse(device.last_seen);
- return Number.isFinite(seen)&&Date.now()-seen<90000?'online':'offline';
+ const interval=device.telemetry?.report_interval_s;
+ const windowMs=(90+(Number.isInteger(interval)?Math.max(0,Math.min(10800,interval)):0))*1000;
+ return Number.isFinite(seen)&&Date.now()-seen<windowMs?'online':'offline';
 }
 function markerIcon(state){return L.divIcon({className:'tracker-pin',html:'<span class="tracker-dot '+state+'"></span>',iconSize:[22,22],iconAnchor:[11,11],popupAnchor:[0,-15]});}
 function fieldLabel(name){return name.replace(/_/g,' ').replace(/([a-z])([A-Z])/g,'$1 $2');}
@@ -116,16 +118,16 @@ new ResizeObserver(resizeCards).observe($('map'));
 function trackerCard(id,point,device,state){
  const card=document.createElement('section');card.className='tracker-card';
  const title=document.createElement('h3');title.textContent=id;card.append(title);
- const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state==='online'?'Online · receiving updates':state==='offline'?'Offline · last known position':'Status unavailable';card.append(badge);
+ const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state==='online'?'Reporting on schedule':state==='offline'?'Report overdue · last known position':'Status unavailable';card.append(badge);
  const details=document.createElement('dl');
- const values=[['GPS',device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown'],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position received',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
+ const values=[['GPS',device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown'],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
  if(point.battery!=null)values.push(['Battery',point.battery+'%']);
  if(device?.uptime_ms!=null)values.push(['Uptime',Math.floor(device.uptime_ms/60000)+' min']);
  for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;details.append(dt,dd);}card.append(details);
  const heading=document.createElement('h4');heading.textContent='Additional telemetry · latest message';card.append(heading,telemetryFields(device?.telemetry,['device_id','latitude','longitude','speed','battery','gps_fix','uptime_ms']));
  const hint=document.createElement('p');hint.className='hint';hint.textContent=state==='online'?'Pulse indicates recent contact, not continuous movement.':'This marker stays at the last received GPS position.';card.append(hint);return card;
 }
-const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#09956b"></i>Online · seen within 90s</span><span><i class="legend-dot" style="background:#718096"></i>Offline · last known location</span><span><i class="legend-dot" style="background:#d58b17"></i>Status unavailable</span>';return box;};legend.addTo(map);
+const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#09956b"></i>Reporting on schedule</span><span><i class="legend-dot" style="background:#718096"></i>Overdue · last known location</span><span><i class="legend-dot" style="background:#d58b17"></i>Status unavailable</span>';return box;};legend.addTo(map);
 let pickerItems=[{value:'',label:'All devices'}],pickerActive=0,pickerSearch='',pickerTypedAt=0;
 function renderDevicePicker(ids,selected){
  const previous=pickerItems[pickerActive]?.value;
@@ -172,7 +174,7 @@ function draw(){
  $('count').textContent=ids.length;drawTelemetry();
  const motionVersion=JSON.stringify([generation,$('device').value,devices.map(d=>[d.device_id,d.last_seen,Date.now()-Date.parse(d.last_seen)<15000])]);
  if(draw.motionVersion!==motionVersion){drawMotion(devices,motion,$('device').value,connected);draw.motionVersion=motionVersion;}
- $('map-notice').textContent=visiblePoints.length?'Tracking '+groups.size+' device(s) · markers show accepted GPS positions; green means online.':connected?'No accepted GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
+ $('map-notice').textContent=visiblePoints.length?'Tracking '+groups.size+' device(s) · markers show accepted GPS positions; green means reporting on schedule.':connected?'No accepted GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
  const visible=new Set(ids.filter(id=>!$('device').value||id===$('device').value));
  for(const [id,marker] of markers)if(!visible.has(id)||!groups.has(id)){layers.removeLayer(marker);markers.delete(id);}
  for(const [id,trail] of trails)if(!visible.has(id)||!groups.has(id)){layers.removeLayer(trail);trails.delete(id);}
