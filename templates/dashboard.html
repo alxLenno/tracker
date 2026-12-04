@@ -18,10 +18,12 @@
 .leaflet-popup-content{max-width:calc(100vw - 100px);overflow-wrap:anywhere}.leaflet-popup-scrolled{border:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#9bada5 transparent;padding-right:8px}.tracker-card{min-width:0}.tracker-card p{margin:10px 0}.tracker-card .telemetry-fields{max-height:none;overflow:visible}
 
 .device-picker{position:relative}#device{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;margin:0;background:#10171d;border:1px solid #3a4852;color:var(--ink);font-weight:500;box-shadow:none}#device:hover{border-color:#697c88;background:#18232b}#device[aria-expanded=true]{border-color:var(--accent);background:#19251d}#device-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#device svg{width:17px;height:17px;flex-shrink:0;fill:none;stroke:#a3b3bc;stroke-width:1.8;transition:transform .15s}#device[aria-expanded=true] svg{transform:rotate(180deg);stroke:var(--accent)}#device-options{position:absolute;top:calc(100% + 7px);left:0;right:0;z-index:1000;background:#172128;border:1px solid #45564d;border-radius:10px;padding:5px;box-shadow:0 16px 40px #0007;max-height:250px;overflow:auto;scrollbar-width:thin}#device-options[hidden]{display:none}.device-option{display:flex;align-items:center;gap:10px;padding:11px 10px;border-radius:6px;font-size:14px;color:#d8e3e9;cursor:pointer;min-height:42px}.device-option[aria-selected=true]{color:var(--accent);background:#b9ed8010}.device-option.active,.device-option:hover{background:#2c3c36;box-shadow:inset 0 0 0 1px #b9ed8033}.device-option .option-name{flex:1;overflow-wrap:anywhere}.option-indicator{width:7px;height:7px;border-radius:50%;background:#82909c;flex-shrink:0}.option-indicator.online{background:#20a878}.option-check{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:2}
+.route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
 </style>
 <style>
 .motion-device{border-top:1px solid var(--line);padding:14px 0}.motion-device h3{font-size:14px;overflow-wrap:anywhere}.motion-device h4{font-size:12px;color:var(--muted);margin:18px 0 4px}.motion-device svg{width:100%;height:auto;display:block}.motion-scene{height:90px;display:grid;place-items:center;background:radial-gradient(ellipse,var(--line),transparent 70%)}.motion-model{border:2px solid var(--accent);border-radius:10px;width:40px;height:64px;display:grid;place-items:center;color:var(--accent);font-size:24px}.motion-value{font-variant-numeric:tabular-nums;font-size:14px;margin:8px 0}.motion-device p{margin:6px 0}
 .views{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.view-tabs{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}.view-tabs button{width:auto;margin:0;min-width:100px;background:transparent;color:var(--muted);border:1px solid var(--line)}.view-tabs button[aria-selected=true]{background:var(--accent);color:#1d2b16;border-color:var(--accent)}#map-panel{flex:1;min-height:0}#motion-panel{flex:1;overflow:auto;padding:28px}#motion-panel[hidden],#map-panel[hidden]{display:none}#motion{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px}.motion-scene{height:220px}.motion-model{width:70px;height:112px;font-size:32px}.motion-device svg{max-height:180px}.motion-device h3{font-size:18px}@media(max-width:760px){.views{order:1;min-height:460px}#motion-panel{padding:20px}#map-panel #map{min-height:0}.layout{grid-template-rows:65dvh auto}}
+.route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
 </style>
 </head>
 <body>
@@ -35,6 +37,27 @@
 <button id="fit" class="secondary">Fit all positions</button>
 <label class="check"><input id="follow" type="checkbox" checked> Follow selected device</label>
 <div class="metric"><small>Devices in history</small><strong id="count">—</strong></div>
+<section class="route-recorder" aria-label="Route recording and playback">
+<h2>Route recordings</h2>
+<label for="record-name">Recording name (optional)</label><input id="record-name" maxlength="80" placeholder="e.g. Morning trip">
+<div class="route-row"><button type="button" id="record-start">Start recording</button><button type="button" id="record-stop" class="secondary" disabled>Stop recording</button></div>
+<p id="record-status">Record a time window for one device. Saved on this browser.</p>
+<label for="route-sessions">Saved routes</label><select id="route-sessions"><option value="">Live map</option></select>
+<div id="playback-controls" hidden>
+<p id="playback-status" role="status" aria-live="polite"></p>
+<output id="route-clock" for="route-seek"></output>
+<label for="route-seek">Playback timeline</label><input id="route-seek" type="range" min="0" max="1" value="0" step="1000">
+<label for="route-speed">Playback speed</label><select id="route-speed"><option value="1">1× real time</option><option value="10">10×</option><option value="60" selected>60× · one minute per second</option></select>
+<div class="route-row"><button id="route-play" type="button" disabled>Play</button><button id="route-stop" type="button" class="secondary">Stop / reset</button></div>
+<div class="route-row"><button id="route-reload" type="button" class="secondary">Reload route</button><button id="route-live" type="button" class="secondary">Back to live</button></div>
+<button id="route-remove" type="button" class="secondary">Remove recording bookmark</button>
+</div>
+<details><summary>Replay a past time window</summary>
+<label for="route-from">From (local time)</label><input id="route-from" type="datetime-local">
+<label for="route-to">To (local time)</label><input id="route-to" type="datetime-local">
+<button id="route-open-range" class="secondary" type="button">Save and open range</button></details>
+<p>Delayed batches fill recordings after upload. Starting or stopping a recording does not change the tracker’s data usage.</p>
+</section>
 <section class="telemetry-panel"><h2>Live telemetry</h2><div id="telemetry"><p class="telemetry-empty">Connect to see all reported fields.</p></div></section>
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
 <footer>Markers show the latest accepted position in the selected period. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. Batched devices sample each minute and upload every three hours; displayed paths can lag.</footer>
@@ -45,6 +68,7 @@
 </section></main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="{{ url_for('static', filename='motion.js') }}"></script>
+<script src="{{ url_for('static', filename='route_playback.js') }}"></script>
 <script>
 const map=L.map('map').setView([0,20],3);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
@@ -67,9 +91,9 @@ for(const name of ['map','motion']){
 const publicDemo={{ public_demo | tojson }};
 let connected=publicDemo,key='',points=[],devices=[],motion=[],busy=false,first=true,generation=0;
 const markers=new Map(), trails=new Map();
-let lastSync=0;
+let lastSync=0,routePlayback=null;
 const colors=['#087f85','#e56a24','#7058c7','#d23e67','#2373cc'];
-function fit(){if(layers.getLayers().length)map.fitBounds(layers.getBounds(),{padding:[40,40],maxZoom:16});}
+function fit(){if(routePlayback?.active){routePlayback.fit();return;}if(layers.getLayers().length)map.fitBounds(layers.getBounds(),{padding:[40,40],maxZoom:16});}
 function deviceState(device){
  if(!device)return 'unknown';
  const seen=Date.parse(device.last_seen);
@@ -125,7 +149,7 @@ function trackerCard(id,point,device,state){
  if(device?.uptime_ms!=null)values.push(['Uptime',Math.floor(device.uptime_ms/60000)+' min']);
  for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;details.append(dt,dd);}card.append(details);
  const heading=document.createElement('h4');heading.textContent='Additional telemetry · latest message';card.append(heading,telemetryFields(device?.telemetry,['device_id','latitude','longitude','speed','battery','gps_fix','uptime_ms']));
- const hint=document.createElement('p');hint.className='hint';hint.textContent=state==='online'?'Pulse indicates recent contact, not continuous movement.':'This marker stays at the last received GPS position.';card.append(hint);return card;
+ const hint=document.createElement('p');hint.className='hint';hint.textContent=state==='online'?'Green indicates reporting on schedule, not continuous movement.':'This marker stays at the last received GPS position.';card.append(hint);return card;
 }
 const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#09956b"></i>Reporting on schedule</span><span><i class="legend-dot" style="background:#718096"></i>Overdue · last known location</span><span><i class="legend-dot" style="background:#d58b17"></i>Status unavailable</span>';return box;};legend.addTo(map);
 let pickerItems=[{value:'',label:'All devices'}],pickerActive=0,pickerSearch='',pickerTypedAt=0;
@@ -146,7 +170,7 @@ function renderDevicePicker(ids,selected){
 function activatePicker(index){pickerActive=index;[...$('device-options').children].forEach((el,i)=>el.classList.toggle('active',i===index));$('device').setAttribute('aria-activedescendant','device-option-'+index);}
 function openPicker(){ $('device-options').hidden=false;$('device').setAttribute('aria-expanded','true');activatePicker(Math.max(0,pickerItems.findIndex(item=>item.value===$('device').value)));}
 function closePicker(){ $('device-options').hidden=true;$('device').setAttribute('aria-expanded','false');$('device').removeAttribute('aria-activedescendant');}
-function chooseDevice(index){$('device').value=pickerItems[index].value;closePicker();draw();fit();$('device').focus();}
+function chooseDevice(index){if(routePlayback?.active)routePlayback.live();$('device').value=pickerItems[index].value;closePicker();draw();fit();$('device').focus();}
 $('device').addEventListener('click',()=>{$('device-options').hidden?openPicker():closePicker();});
 $('device').addEventListener('keydown',event=>{
  const open=!$('device-options').hidden;
@@ -174,6 +198,7 @@ function draw(){
  $('count').textContent=ids.length;drawTelemetry();
  const motionVersion=JSON.stringify([generation,$('device').value,devices.map(d=>[d.device_id,d.last_seen,Date.now()-Date.parse(d.last_seen)<15000])]);
  if(draw.motionVersion!==motionVersion){drawMotion(devices,motion,$('device').value,connected);draw.motionVersion=motionVersion;}
+ if(routePlayback?.active)return;
  $('map-notice').textContent=visiblePoints.length?'Tracking '+groups.size+' device(s) · markers show accepted GPS positions; green means reporting on schedule.':connected?'No accepted GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
  const visible=new Set(ids.filter(id=>!$('device').value||id===$('device').value));
  for(const [id,marker] of markers)if(!visible.has(id)||!groups.has(id)){layers.removeLayer(marker);markers.delete(id);}
@@ -197,9 +222,16 @@ async function refresh(){if(!connected||busy)return;busy=true;const version=gene
  catch(e){if(version===generation)$('status').textContent=e.message;}finally{busy=false;}
 }
 if($('connect'))$('connect').onsubmit=e=>{e.preventDefault();generation++;connected=true;key=$('key').value;$('key').value='';first=true;refresh();};
-if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';points=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
+if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';routePlayback?.live();points=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
 $('history-window').onchange=()=>{first=true;draw();};
 $('fit').onclick=fit;setInterval(refresh,1000);
+routePlayback=createRoutePlayback({map,L,
+ getDevice:()=> $('device').value||(devices.length===1?devices[0].device_id:null),
+ getHeaders:()=>publicDemo?{}:{'X-API-Key':key},isConnected:()=>connected,
+ follow:()=>$('follow').checked,
+ notice:text=>{$('map-notice').textContent=text;},
+ onMode:active=>{$('history-window').disabled=active;if(active)map.removeLayer(layers);else{layers.addTo(map);draw();}}
+});
 if(publicDemo)refresh();
 setInterval(()=>{if(!connected)return;draw();if(lastSync&&Date.now()-lastSync>15000)$('status').textContent='Connection interrupted · showing last received data. Retrying…';},5000);
 </script></body></html>

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from route_filter import filter_route
+from route_data import gps_point, sample_time
 from batch_protocol import decode_batch
 
 from flask import Flask, jsonify, request, render_template, Response
@@ -47,6 +48,12 @@ def create_app(config=None):
             device_id TEXT NOT NULL, batch_id TEXT NOT NULL, received_at TEXT NOT NULL,
             record_count INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (device_id, batch_id))""")
 
+    with sqlite3.connect(app.config["DATABASE"]) as db:
+        db.execute("""CREATE INDEX IF NOT EXISTS readings_device_sample ON readings (
+            CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END,
+            julianday(CASE WHEN json_valid(payload) THEN
+                COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END))""")
+
     @app.get("/health")
     def health():
         return jsonify(status="ok")
@@ -70,7 +77,7 @@ def create_app(config=None):
         motion = []
         for row_id, received_at, raw in reversed(rows):
             payload = json.loads(raw)
-            observed_at = payload.get("sampled_at", received_at)
+            observed_at = sample_time(payload, received_at)
             imu = payload.get("imu")
             if isinstance(imu, dict):
                 values = {name: value for name in ("rms_movement", "peak_magnitude")
@@ -79,25 +86,9 @@ def create_app(config=None):
                 if values:
                     motion.append(dict(id=row_id, received_at=observed_at, uploaded_at=received_at,
                                        device_id=str(payload.get("device_id", "unknown")), **values))
-            gps = payload.get("gps")
-            if isinstance(gps, dict):
-                payload = {**payload, **gps, "speed": gps.get("speed_kmh")}
-                if not gps.get("fix"):
-                    continue
-            if payload.get("gps_fix") is False:
-                continue
-            lat, lon = payload.get("latitude"), payload.get("longitude")
-            if (type(lat) not in (int, float) or type(lon) not in (int, float)
-                    or not math.isfinite(lat) or not math.isfinite(lon)
-                    or not -90 <= lat <= 90 or not -180 <= lon <= 180):
-                continue
-            points.append(dict(id=row_id, received_at=observed_at, uploaded_at=received_at, **{
-                "device_id": str(payload.get("device_id", "unknown")),
-                "latitude": lat, "longitude": lon,
-                "battery": payload.get("battery"), "speed": payload.get("speed"),
-                "motion_rms": imu.get("rms_movement") if isinstance(imu, dict) else None,
-                "quality": {k: payload.get(k) for k in ("hdop", "satellites", "fix_age_ms")},
-            }))
+            point = gps_point(row_id, received_at, payload)
+            if point is not None:
+                points.append(point)
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
             devices = db.execute("""SELECT d.device_id, d.last_seen, d.gps_fix,
                 d.uptime_ms, t.payload FROM devices d LEFT JOIN device_telemetry t
@@ -113,6 +104,46 @@ def create_app(config=None):
         } for device, seen, fix, uptime, raw in devices])
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.get("/api/route-history")
+    def route_history():
+        supplied = request.headers.get("X-API-Key", "")
+        if not app.config["PUBLIC_DEMO"] and not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
+            return jsonify(error="Unauthorized"), 401
+        device = request.args.get("device_id", "")
+        if not 1 <= len(device) <= 128:
+            return jsonify(error="Choose a device"), 400
+        try:
+            start = datetime.fromisoformat(request.args.get("start", "").replace("Z", "+00:00"))
+            end = datetime.fromisoformat(request.args.get("end", "").replace("Z", "+00:00"))
+            if start.tzinfo is None or end.tzinfo is None or start > end:
+                raise ValueError()
+        except ValueError:
+            return jsonify(error="Provide a valid start/end time with timezone"), 400
+        start, end = start.astimezone(timezone.utc).isoformat(), end.astimezone(timezone.utc).isoformat()
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            rows = db.execute("""SELECT id, received_at, payload FROM readings
+                WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                AND julianday(CASE WHEN json_valid(payload) THEN
+                    COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END)
+                    BETWEEN julianday(?) AND julianday(?)
+                ORDER BY julianday(CASE WHEN json_valid(payload) THEN
+                    COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END), id
+                LIMIT 50001""", (device, start, end)).fetchall()
+            latest = db.execute("""SELECT d.last_seen,t.payload FROM devices d
+                LEFT JOIN device_telemetry t ON d.device_id=t.device_id WHERE d.device_id=?""", (device,)).fetchone()
+        truncated = len(rows) > 50000
+        points = []
+        for row_id, received_at, raw in rows[:50000]:
+            point = gps_point(row_id, received_at, json.loads(raw))
+            if point is not None:
+                points.append(point)
+        result = jsonify(device_id=device, start=start, end=end, points=filter_route(points),
+                         truncated=truncated, sample_count=min(len(rows), 50000),
+                         latest_sample_at=sample_time(json.loads(latest[1]),latest[0]) if latest and latest[1] else None,
+                         last_contact_at=latest[0] if latest else None)
+        result.headers["Cache-Control"] = "no-store"
+        return result
 
     @app.post("/api/tracker/batch")
     def receive_batch():
