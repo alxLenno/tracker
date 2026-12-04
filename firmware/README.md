@@ -58,5 +58,10 @@ Keep the private configuration out of Git. Cellular TLS certificate verification
 remains enabled. USB logs at 115200 show batch acknowledgements and measured
 TX/RX bytes. Use those figures together with SIM usage to validate the allowance.
 
+The uploader probes 9600, 115200, 19200, 38400, 57600 and 4800 baud at boot
+on the configured modem pins without changing stored modem settings. USB logs
+show whether AT replies were received. If all probes return zero bytes, check
+modem power, shared ground and crossed TX/RX wiring before expecting uploads.
+
 Wiring: modem ESP32 RX14 / TX13; GPS RX32 / TX33; I2C SDA21 / SCL22. Servo and
 scanner use their existing modules. Close other serial monitors before flashing.

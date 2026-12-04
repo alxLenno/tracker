@@ -68,9 +68,35 @@ class DataBudget {
     if (used>=MAX_EXCHANGE_BYTES) prefs.putUInt("used",used-MAX_EXCHANGE_BYTES+actual);
     reserved=false;
     Serial.printf("[DATA] Daily encrypted TCP: %u/%u bytes; attempts %u/%u.\n",
-                  prefs.getUInt("used",0),DAILY_TCP_BYTES,prefs.getUInt("tries",0),DAILY_ATTEMPTS);
+                  unsigned(prefs.getUInt("used",0)),DAILY_TCP_BYTES,unsigned(prefs.getUInt("tries",0)),DAILY_ATTEMPTS);
   }
 };
+
+// Auto-detect only the already wired UART pins; no modem settings are changed.
+static bool discoverModemBaud() {
+  const uint32_t rates[] = {9600,115200,19200,38400,57600,4800};
+  for (uint32_t rate : rates) {
+    GSM.updateBaudRate(rate); vTaskDelay(pdMS_TO_TICKS(150));
+    for (unsigned attempt=0;attempt<3;++attempt) {
+      while (GSM.available()) GSM.read();
+      GSM.print("AT\r\n");
+      String reply;
+      const uint32_t start=millis();
+      while (uint32_t(millis()-start)<1200) {
+        while (GSM.available()) { int ch=GSM.read(); if (reply.length()<160) reply+=char(ch); }
+        if (reply.indexOf("OK")>=0) {
+          Serial.printf("[MODEM] AT communication confirmed on RX14/TX13 at %lu baud.\n",(unsigned long)rate);
+          return true;
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+      }
+      Serial.printf("[MODEM] AT probe %lu baud: %u reply bytes, no OK.\n",(unsigned long)rate,unsigned(reply.length()));
+    }
+  }
+  GSM.updateBaudRate(9600);
+  Serial.println("[MODEM] No UART response. Check modem power, ground and crossed TX/RX wiring.");
+  return false;
+}
 
 static bool resolveEpoch(TinyGsm &modem, const CompactSample &last, uint32_t &epoch) {
   if (last.epoch>=1735689600UL) { epoch=last.epoch+uint32_t(millis()-last.capturedAt)/1000; return true; }
@@ -90,6 +116,7 @@ static void uploadTask(void *) {
   https.setClient(&transport); https.setCACert(TRACKER_CA);
   https.setTimeout(60); https.setHandshakeTimeout(90); https.setBufferSizes(16384,1024);
   DataBudget budget;
+  discoverModemBaud();
   static CompactSample pending[BATCH_CAPACITY];
   static uint8_t packet[6+20*BATCH_CAPACITY];
   unsigned count=0, frozen=0;
