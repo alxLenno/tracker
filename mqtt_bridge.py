@@ -1,0 +1,77 @@
+"""Persistent authenticated MQTT subscriber; acknowledge only committed batches."""
+import logging
+import json
+import base64
+import os
+import re
+import ssl
+from datetime import datetime, timezone
+
+from batch_ingest import BatchError, store_batch
+
+TOPIC = re.compile(r't/([A-Za-z0-9_-]{1,128})/u/(60|10800)/([A-Za-z0-9_-]{1,80})')
+
+
+class MQTTBridge:
+    def __init__(self, database, logger=None):
+        self.database = database
+        self.logger = logger or logging.getLogger(__name__)
+        self.connected = False
+        self.last_received_at = None
+        self.client = None
+
+    def on_connect(self, client, userdata, flags, reason_code, properties):
+        self.connected = not reason_code.is_failure
+        if self.connected:
+            client.subscribe('t/+/u/+/+', qos=1)
+            self.logger.info('MQTT subscriber connected')
+        else:
+            self.logger.warning('MQTT subscriber connection rejected: %s', reason_code)
+
+    def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
+        self.connected = False
+        self.logger.warning('MQTT subscriber disconnected; reconnecting automatically')
+
+    def on_message(self, client, userdata, message):
+        match = TOPIC.fullmatch(message.topic)
+        if match is None or message.retain:
+            self.logger.warning('MQTT message ignored: unexpected topic or retained payload')
+            return
+        device, interval, batch_id = match.groups()
+        try:
+            store_batch(self.database, message.payload, device, batch_id, int(interval))
+        except BatchError as error:
+            self.logger.warning('MQTT batch rejected: %s', error)
+            return
+        except Exception:
+            self.logger.exception('MQTT storage failed; no application acknowledgement sent')
+            return
+        self.last_received_at = datetime.now(timezone.utc).isoformat()
+        client.publish('t/'+device+'/a/'+batch_id, b'ok', qos=1, retain=False)
+
+    def start(self):
+        import paho.mqtt.client as mqtt
+        packed = os.environ.get('MQTT_CONNECTION_B64')
+        config = json.loads(base64.b64decode(packed)) if packed else {}
+        host = config.get('host') or os.environ.get('MQTT_HOST', '')
+        username = config.get('username') or os.environ.get('MQTT_USERNAME', '')
+        password = config.get('password') or os.environ.get('MQTT_PASSWORD', '')
+        if not host or not username or not password:
+            raise RuntimeError('MQTT host and authenticated credentials are required')
+        port = int(config.get('port') or os.environ.get('MQTT_PORT', '8883'))
+        context = ssl.create_default_context(cadata=config.get('ca_pem') or os.environ.get('MQTT_CA_PEM') or None)
+        self.client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2,
+                                  client_id=os.environ.get('MQTT_CLIENT_ID', 'tracker-backend'),
+                                  clean_session=False, protocol=mqtt.MQTTv311)
+        self.client.username_pw_set(username, password)
+        self.client.tls_set_context(context)
+        self.client.reconnect_delay_set(min_delay=1, max_delay=30)
+        self.client.max_queued_messages_set(100)
+        self.client.on_connect = self.on_connect
+        self.client.on_disconnect = self.on_disconnect
+        self.client.on_message = self.on_message
+        self.client.connect_async(host, port, keepalive=180)
+        self.client.loop_start()
+
+    def status(self):
+        return dict(enabled=True, connected=self.connected, last_received_at=self.last_received_at)

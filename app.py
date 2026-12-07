@@ -4,14 +4,12 @@ import json
 import os
 import math
 import sqlite3
-import re
-import hashlib
 from datetime import datetime, timezone
 from pathlib import Path
 
 from route_filter import filter_route
 from route_data import gps_point, sample_time, gps_signal
-from batch_protocol import decode_batch
+from batch_ingest import store_batch, BatchError
 
 from flask import Flask, jsonify, request, render_template, Response
 
@@ -56,7 +54,8 @@ def create_app(config=None):
 
     @app.get("/health")
     def health():
-        return jsonify(status="ok")
+        bridge = app.extensions.get("mqtt_bridge")
+        return jsonify(status="ok", mqtt=bridge.status() if bridge else {"enabled": False})
 
     @app.get("/")
     def dashboard():
@@ -159,46 +158,15 @@ def create_app(config=None):
             return jsonify(error="Use application/octet-stream"), 415
         device = request.headers.get("X-Device-ID", "")
         batch_id = request.headers.get("X-Batch-ID", "")
-        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
-            return jsonify(error="Invalid device or batch ID"), 400
-        now = datetime.now(timezone.utc)
         interval = request.headers.get("X-Report-Interval", "10800")
         if interval not in ("60", "10800"):
             return jsonify(error="Unsupported reporting interval"), 400
-        raw_batch = request.get_data()
-        digest = hashlib.sha256(raw_batch).hexdigest()
         try:
-            payloads = decode_batch(raw_batch, device, now, report_interval_s=int(interval))
-        except ValueError as error:
-            return jsonify(error=str(error)), 400
-        received_at = now.isoformat()
-        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
-            cursor = db.execute("INSERT OR IGNORE INTO batches VALUES (?, ?, ?, ?, ?)",
-                                (device, batch_id, received_at, len(payloads), digest))
-            if not cursor.rowcount:
-                saved = db.execute("SELECT digest FROM batches WHERE device_id=? AND batch_id=?", (device, batch_id)).fetchone()[0]
-                if saved != digest:
-                    return jsonify(error="Batch ID reused with different contents"), 409
-                return Response(status=204)
-            db.executemany("INSERT INTO readings (received_at, payload) VALUES (?, ?)",
-                           [(received_at, json.dumps(p)) for p in payloads])
-            latest = payloads[-1]
-            existing = db.execute("SELECT payload FROM device_telemetry WHERE device_id=?", (device,)).fetchone()
-            # A delayed older batch adds history without rewinding live telemetry.
-            old = json.loads(existing[0]) if existing else {}
-            old_time = old.get("sampled_at")
-            if old_time is None:
-                seen = db.execute("SELECT last_seen FROM devices WHERE device_id=?", (device,)).fetchone()
-                old_time = seen[0] if seen else ""
-            if latest["sampled_at"] >= old_time:
-                db.execute("""INSERT INTO devices VALUES (?, ?, ?, NULL)
-                    ON CONFLICT(device_id) DO UPDATE SET last_seen=excluded.last_seen,
-                    gps_fix=excluded.gps_fix, uptime_ms=NULL""",
-                    (device, received_at, int(latest["gps"]["fix"])))
-                db.execute("""INSERT INTO device_telemetry VALUES (?, ?)
-                    ON CONFLICT(device_id) DO UPDATE SET payload=excluded.payload""",
-                    (device, json.dumps(latest)))
-        return Response(status=201, headers={"X-Accepted-Records": str(len(payloads))})
+            status, count = store_batch(app.config["DATABASE"], request.get_data(), device,
+                                        batch_id, int(interval))
+        except BatchError as error:
+            return jsonify(error=str(error)), error.status
+        return Response(status=status, headers={"X-Accepted-Records": str(count)} if status==201 else {})
 
     @app.post("/api/tracker")
     def receive():
@@ -242,5 +210,11 @@ def create_app(config=None):
     @app.errorhandler(413)
     def too_large(error):
         return jsonify(error="Payload exceeds 64 KiB"), 413
+
+    if os.environ.get("MQTT_INGEST_ENABLED", "0") == "1" and not app.config.get("TESTING"):
+        from mqtt_bridge import MQTTBridge
+        bridge = MQTTBridge(app.config["DATABASE"], app.logger)
+        app.extensions["mqtt_bridge"] = bridge
+        bridge.start()
 
     return app

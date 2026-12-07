@@ -1,3 +1,7 @@
+#if __has_include("tracker_mqtt_config.h")
+#include "tracker_mqtt_config.h"
+#endif
+#if !defined(TRACKER_MQTT_ENABLED) || !TRACKER_MQTT_ENABLED
 #define ENABLE_ERROR_STRING
 #define TINY_GSM_MODEM_SIM800
 #define TINY_GSM_RX_BUFFER 1024
@@ -219,3 +223,5 @@ void uploaderInit() {
   }
   Serial.printf("[DATA] 20-byte minute samples; upload every %lu seconds; daily data limit %s.\n",(unsigned long)(BATCH_INTERVAL_MS/1000),ENFORCE_DAILY_LIMITS?"enabled":"disabled");
 }
+
+#endif

@@ -62,3 +62,9 @@ modem power, shared ground and crossed TX/RX wiring before expecting uploads.
 
 Wiring: modem ESP32 RX14 / TX13; GPS RX32 / TX33; I2C SDA21 / SCL22. Servo and
 scanner use their existing modules. Close other serial monitors before flashing.
+
+## Persistent MQTT transport
+
+See [MQTT.md](../MQTT.md) for the private broker, Python subscriber and firmware
+transport switch. With the ignored MQTT configuration enabled, one-minute
+reports reuse a verified TLS session instead of opening a fresh HTTP connection.

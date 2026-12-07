@@ -5,3 +5,5 @@ __pycache__/
 .env
 .pio/
 tracker_config.h
+tracker_mqtt_config.h
+tracker_mqtt_ca.h

@@ -1,0 +1,59 @@
+import sqlite3
+import tempfile
+import unittest
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from app import create_app
+from batch_protocol import HEADER, RECORD
+from mqtt_bridge import MQTTBridge
+
+
+class MQTTBridgeTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory();self.db=self.tmp.name+'/db'
+        create_app({'DATABASE':self.db,'TRACKER_API_KEY':'test','TESTING':True})
+        self.bridge=MQTTBridge(self.db)
+        self.calls=[]
+        outer=self
+        class Client:
+            def publish(self,*args,**kwargs):
+                with sqlite3.connect(outer.db) as db:
+                    outer.assertEqual(db.execute('SELECT COUNT(*) FROM readings').fetchone()[0],1)
+                outer.calls.append((args,kwargs))
+            def subscribe(self,*args,**kwargs):outer.calls.append((args,kwargs))
+        self.client=Client()
+        epoch=int(datetime.now(timezone.utc).timestamp())-1
+        raw=HEADER.pack(b'TRK1',1)+RECORD.pack(epoch,0,0,10,20,7,3,3,0)
+        self.message=SimpleNamespace(topic='t/tracker-001/u/60/batch1',retain=False,payload=raw)
+
+    def tearDown(self):self.tmp.cleanup()
+
+    def test_commit_then_ack_and_retry_deduplication(self):
+        self.bridge.on_message(self.client,None,self.message)
+        self.bridge.on_message(self.client,None,self.message)
+        self.assertEqual(len(self.calls),2)
+        self.assertEqual(self.calls[0],(('t/tracker-001/a/batch1',b'ok'),{'qos':1,'retain':False}))
+        self.assertIsNotNone(self.bridge.last_received_at)
+
+    def test_bad_topics_retained_and_malformed_payload_are_not_acked(self):
+        for field,value in [('topic','t/other'),('retain',True),('payload',b'bad')]:
+            invalid=SimpleNamespace(**{**vars(self.message),field:value})
+            with self.assertLogs(self.bridge.logger,level='WARNING'):
+                self.bridge.on_message(self.client,None,invalid)
+        self.assertEqual(self.calls,[])
+
+    def test_storage_failure_is_not_acked(self):
+        with patch('mqtt_bridge.store_batch',side_effect=sqlite3.OperationalError('test failure')):
+            with self.assertLogs(self.bridge.logger,level='ERROR'):
+                self.bridge.on_message(self.client,None,self.message)
+        self.assertEqual(self.calls,[])
+
+    def test_connect_and_disconnect_status(self):
+        self.bridge.on_connect(self.client,None,{},SimpleNamespace(is_failure=False),None)
+        self.assertTrue(self.bridge.connected)
+        self.assertEqual(self.calls[0],(('t/+/u/+/+',),{'qos':1}))
+        with self.assertLogs(self.bridge.logger,level='WARNING'):
+            self.bridge.on_disconnect(self.client,None,{},None,None)
+        self.assertFalse(self.bridge.connected)
