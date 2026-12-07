@@ -4,10 +4,11 @@
 #include "uploader.h"
 
 constexpr unsigned BATCH_CAPACITY = 360;
-constexpr uint32_t BATCH_INTERVAL_MS = 10800000UL;
+constexpr uint32_t BATCH_INTERVAL_MS = 60000UL;
 constexpr unsigned MAX_EXCHANGE_BYTES = 16000;
 constexpr unsigned DAILY_TCP_BYTES = 90000;
-constexpr unsigned DAILY_ATTEMPTS = 8;
+constexpr unsigned DAILY_ATTEMPTS = 1440;
+constexpr bool ENFORCE_DAILY_LIMITS = false;
 
 struct CompactSample {
   uint32_t epoch, capturedAt;

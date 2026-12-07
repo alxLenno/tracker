@@ -162,10 +162,13 @@ def create_app(config=None):
         if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", batch_id):
             return jsonify(error="Invalid device or batch ID"), 400
         now = datetime.now(timezone.utc)
+        interval = request.headers.get("X-Report-Interval", "10800")
+        if interval not in ("60", "10800"):
+            return jsonify(error="Unsupported reporting interval"), 400
         raw_batch = request.get_data()
         digest = hashlib.sha256(raw_batch).hexdigest()
         try:
-            payloads = decode_batch(raw_batch, device, now)
+            payloads = decode_batch(raw_batch, device, now, report_interval_s=int(interval))
         except ValueError as error:
             return jsonify(error=str(error)), 400
         received_at = now.isoformat()

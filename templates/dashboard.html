@@ -62,7 +62,7 @@
 </section>
 <section class="telemetry-panel"><h2>Live telemetry</h2><div id="telemetry"><p class="telemetry-empty">Connect to see all reported fields.</p></div></section>
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
-<footer>Green markers show accepted positions; amber markers show approximate weak-signal fixes. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. Batched devices sample each minute and upload every three hours; displayed paths can lag.</footer>
+<footer>Green markers show accepted positions; amber markers show approximate weak-signal fixes. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. The tracker samples and uploads every minute; cellular delays can affect arrival times.</footer>
 </aside><section class="views" aria-label="Tracker views">
 <div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button></div>
 <div id="map-panel" role="tabpanel" aria-labelledby="map-tab"><div id="map" aria-label="Tracker location map"></div></div>

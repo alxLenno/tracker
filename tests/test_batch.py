@@ -93,3 +93,10 @@ class BatchTest(unittest.TestCase):
         raw = HEADER.pack(b'TRK1', 1)+RECORD.pack(self.epoch, 0, 0, 65535, 255, 0, 65535, 4, 0)
         self.assertEqual(self.client.post('/api/tracker/batch', data=raw, headers=self.headers).status_code, 201)
         self.assertTrue(self.client.get('/api/positions').get_json()['devices'][0]['telemetry']['clock_estimated'])
+
+    def test_one_minute_reporting_metadata(self):
+        self.assertEqual(self.client.post('/api/tracker/batch', data=self.batch(),
+                         headers={**self.headers, 'X-Report-Interval': '60'}).status_code, 201)
+        self.assertEqual(self.client.get('/api/positions').get_json()['devices'][0]['telemetry']['report_interval_s'], 60)
+        self.assertEqual(self.client.post('/api/tracker/batch', data=self.batch(),
+                         headers={**self.headers, 'X-Report-Interval': 'garbage'}).status_code, 400)

@@ -45,6 +45,7 @@ class DataBudget {
   bool opened=false, reserved=false;
  public:
   bool reserve(uint32_t epoch) {
+    if (!ENFORCE_DAILY_LIMITS) return true;
     if (!opened) opened=prefs.begin("trk-batch",false);
     if (!opened || epoch < 1735689600UL) return false;
     const uint32_t day=epoch/86400;
@@ -131,11 +132,11 @@ static void uploadTask(void *) {
       else Serial.println("[DATA] Six-hour RAM backlog full; newest sample dropped.");
     }
     const uint32_t now=millis();
-    if (!count || (!attempted && now<125000UL) ||
+    if (!count || (!attempted && now<60000UL) ||
         (attempted && uint32_t(now-lastAttempt)<BATCH_INTERVAL_MS)) continue;
     attempted=true; lastAttempt=now;
     if (!initialized) {
-      if (!modem.init()) { Serial.println("[UPLOAD] Modem unavailable; next attempt in 3 hours."); continue; }
+      if (!modem.init()) { Serial.println("[UPLOAD] Modem unavailable; retrying at the configured upload interval."); continue; }
       if (strlen(TRACKER_SIM_PIN)) modem.simUnlock(TRACKER_SIM_PIN);
       initialized=true;
     }
@@ -174,6 +175,7 @@ static void uploadTask(void *) {
       https.print("\r\nContent-Type: application/octet-stream\r\nX-API-Key: "); https.print(TRACKER_API_KEY);
       https.print("\r\nX-Device-ID: "); https.print(TRACKER_DEVICE_ID);
       https.print("\r\nX-Batch-ID: "); https.print(batchId);
+      https.print("\r\nX-Report-Interval: "); https.print(BATCH_INTERVAL_MS/1000);
       https.print("\r\nConnection: close\r\nContent-Length: "); https.print(bodyBytes); https.print("\r\n\r\n");
       if (https.write(packet,bodyBytes)!=bodyBytes) { Serial.println("[UPLOAD] Incomplete batch write; retained."); break; }
       https.flush();
@@ -203,7 +205,7 @@ static void uploadTask(void *) {
     if (acknowledged) {
       memmove(pending,pending+frozen,(count-frozen)*sizeof(CompactSample));
       count-=frozen; frozen=0;
-      Serial.println("[UPLOAD] Batch stored; next upload in 3 hours. Samples continue each minute.");
+      Serial.printf("[UPLOAD] Batch stored; next upload in %lu seconds.\n",(unsigned long)(BATCH_INTERVAL_MS/1000));
     }
   }
 }
@@ -215,5 +217,5 @@ void uploaderInit() {
   if (!uploadQueue || xTaskCreate(uploadTask,"tracker-batch",24576,nullptr,0,nullptr)!=pdPASS) {
     Serial.println("[UPLOAD] Batch task allocation failed."); while(true) delay(1000);
   }
-  Serial.println("[DATA] 20-byte minute samples; 3-hour batches; 90 KB/day encrypted TCP ceiling, 8 attempts/day.");
+  Serial.printf("[DATA] 20-byte minute samples; upload every %lu seconds; daily data limit %s.\n",(unsigned long)(BATCH_INTERVAL_MS/1000),ENFORCE_DAILY_LIMITS?"enabled":"disabled");
 }

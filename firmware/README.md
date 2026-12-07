@@ -1,34 +1,31 @@
 # ESP32 tracker: compact minute records and batched uploads
 
 The receiver continues accepting legacy JSON at `/api/tracker`. Current firmware
-collects a sample every 60 seconds and uploads binary batches to
-`/api/tracker/batch` every three hours. An initial batch is attempted just after
-two minutes at boot. Cloud locations can therefore lag by three hours. Sensors,
-GPS, OLED, USB motion output, scanner and servo commands keep running locally.
+collects a sample every 60 seconds and uploads compact records to
+`/api/tracker/batch` every 60 seconds. The first attempt occurs after the first
+minute sample. GPS, OLED, USB motion output, scanner and servo commands keep
+running locally. Cellular delays or failed attempts can increase arrival gaps.
 
-## Data allowance
+## Data and retry policy
 
-Each sample is 20 bytes. A three-hour batch of 180 samples is 3,606 bytes,
-including its six-byte header. Payload alone is about 10.53 MB per 365-day year.
-TLS and HTTP connection overhead, IP headers, retransmissions and carrier billing
-rounding add traffic. Keeping a connection open for hours is not assumed.
+Each sample is 20 bytes, with a six-byte header per upload. One reading normally
+produces a 26-byte body. An upload may contain more records if earlier attempts
+failed. A fresh TLS connection and HTTP headers add overhead beyond that body.
 
-The firmware meters encrypted TCP bytes (including TLS setup), reserves traffic
-before each connection, and persists its allowance in ESP32 NVS. It permits at
-most 90,000 metered bytes and eight attempts per UTC day, with 16,000 bytes per
-exchange. Failed attempts count; a restart does not restore the allowance.
-Reservations are refunded to actual metered usage after an attempt; an interrupted
-attempt conservatively keeps its reservation. Metered traffic is capped at roughly
-32.85 MB per year, leaving margin toward a 50 MB carrier allowance. This is not an
-exact carrier quota guarantee: check SIM-reported usage, especially on weak signal
-or plans that round each data session. A valid GPS or cellular clock is required
-before the budget can reset or TLS can run. Budget exhaustion delays uploads.
+Daily byte and attempt limits are **disabled** (`ENFORCE_DAILY_LIMITS = false`),
+as requested for current use. The retained optional budget settings have no
+effect while disabled. Encrypted TCP TX/RX bytes are still logged over USB.
+The 16,000-byte per-exchange transport limit remains a bounded connection guard,
+not an annual allowance. TLS certificate verification remains enabled.
 
-Failed batches retain their ID and bytes and are retried at the next three-hour
-attempt, subject to the allowance. Server acknowledgements are idempotent. RAM
-holds up to six hours (360 samples); if full, newer samples are dropped with a USB
-log. A power loss/restart loses the RAM backlog. NVS budget and servo calibration
-are preserved. Do not claim a complete offline track from this bounded buffer.
+Failed batches retain their ID and bytes and retry at the next one-minute
+interval. Server acknowledgements are idempotent. RAM holds up to six hours
+(360 samples); if full, newer samples are dropped with a USB log. A restart loses
+the RAM backlog; servo calibration and other NVS settings are preserved.
+
+Each new request includes `X-Report-Interval: 60` so the server/dashboard expect
+minute reporting. Older three-hour firmware remains compatible without that
+header. No fake GPS fixes are generated when GPS quality is poor.
 
 ## Wire format (TRK1)
 
