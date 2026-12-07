@@ -8,7 +8,7 @@
 #include "uploader.h"
 #include "batch_protocol.h"
 #include <Arduino.h>
-#include <ESP_SSLClient.h>
+#include "verified_mqtt_tls.h"
 #include <TinyGsmClient.h>
 #include <PubSubClient.h>
 #include <time.h>
@@ -62,8 +62,8 @@ static bool clockEpoch(TinyGsm &modem,const CompactSample &sample,uint32_t &epoc
   epoch=uint32_t(mktime(&time)-time_t(offset*3600));return true;
 }
 static void mqttTask(void *){
-  TinyGsm modem(uart);CountingClient tcp(modem);ESP_SSLClient tls;
-  tls.setClient(&tcp);tls.setCACert(TRACKER_MQTT_CA);tls.setTimeout(10);tls.setHandshakeTimeout(90);tls.setBufferSizes(16384,1024);
+  TinyGsm modem(uart);CountingClient tcp(modem);VerifiedMQTTTLS tls;
+  tls.setClient(&tcp);tls.setCACert(TRACKER_MQTT_CA);tls.setTimeout(10);tls.setHandshakeTimeout(90);tls.setSessionTimeout(600);tls.setBufferSizes(16384,1024);
   PubSubClient mqtt(tls);mqtt.setServer(TRACKER_MQTT_HOST,TRACKER_MQTT_PORT);
   mqtt.setKeepAlive(180);mqtt.setSocketTimeout(5);mqtt.setCallback(receiveAck);
   if(!mqtt.setBufferSize(8192)){Serial.println("[MQTT] Packet buffer allocation failed.");while(true)vTaskDelay(pdMS_TO_TICKS(1000));}

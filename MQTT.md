@@ -77,3 +77,13 @@ Switching transports and rebooting loses the current RAM backlog, so do this at
 a suitable point. A known-good HTTP one-minute image is retained locally in
 `output/mqtt-secrets/http-minute-firmware.bin` for rollback. Do not publish binary
 images containing private firmware configuration.
+
+## Custom-port TLS guard
+
+Railway's public proxy uses an assigned TCP port rather than necessarily 8883.
+ESP_SSLClient auto-detects only a fixed list of standard secure ports. The
+`VerifiedMQTTTLS` adapter therefore calls `connectSSL()` explicitly for every
+hostname connection, rejects plaintext writes and numeric-IP fallback, and
+flushes complete MQTT packets before waiting for replies. A native regression
+test checks this contract at a nonstandard port. The TLS idle-session timeout is
+longer than the MQTT keepalive so minute reporting can reuse the session.
