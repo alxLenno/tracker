@@ -19,11 +19,13 @@
 
 .device-picker{position:relative}#device{display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;margin:0;background:#10171d;border:1px solid #3a4852;color:var(--ink);font-weight:500;box-shadow:none}#device:hover{border-color:#697c88;background:#18232b}#device[aria-expanded=true]{border-color:var(--accent);background:#19251d}#device-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#device svg{width:17px;height:17px;flex-shrink:0;fill:none;stroke:#a3b3bc;stroke-width:1.8;transition:transform .15s}#device[aria-expanded=true] svg{transform:rotate(180deg);stroke:var(--accent)}#device-options{position:absolute;top:calc(100% + 7px);left:0;right:0;z-index:1000;background:#172128;border:1px solid #45564d;border-radius:10px;padding:5px;box-shadow:0 16px 40px #0007;max-height:250px;overflow:auto;scrollbar-width:thin}#device-options[hidden]{display:none}.device-option{display:flex;align-items:center;gap:10px;padding:11px 10px;border-radius:6px;font-size:14px;color:#d8e3e9;cursor:pointer;min-height:42px}.device-option[aria-selected=true]{color:var(--accent);background:#b9ed8010}.device-option.active,.device-option:hover{background:#2c3c36;box-shadow:inset 0 0 0 1px #b9ed8033}.device-option .option-name{flex:1;overflow-wrap:anywhere}.option-indicator{width:7px;height:7px;border-radius:50%;background:#82909c;flex-shrink:0}.option-indicator.online{background:#20a878}.option-check{width:15px;height:15px;fill:none;stroke:var(--accent);stroke-width:2}
 .route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
+.tracker-dot.weak{background:#d58b17;box-shadow:0 0 0 6px #d58b1733,0 3px 12px #17322855}.tracker-dot.weak-offline{background:#718096;box-shadow:0 0 0 6px #d58b1733}.badge.weak,.badge.weak-offline{background:#a96d171f;color:#a96d17}
 </style>
 <style>
 .motion-device{border-top:1px solid var(--line);padding:14px 0}.motion-device h3{font-size:14px;overflow-wrap:anywhere}.motion-device h4{font-size:12px;color:var(--muted);margin:18px 0 4px}.motion-device svg{width:100%;height:auto;display:block}.motion-scene{height:90px;display:grid;place-items:center;background:radial-gradient(ellipse,var(--line),transparent 70%)}.motion-model{border:2px solid var(--accent);border-radius:10px;width:40px;height:64px;display:grid;place-items:center;color:var(--accent);font-size:24px}.motion-value{font-variant-numeric:tabular-nums;font-size:14px;margin:8px 0}.motion-device p{margin:6px 0}
 .views{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.view-tabs{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}.view-tabs button{width:auto;margin:0;min-width:100px;background:transparent;color:var(--muted);border:1px solid var(--line)}.view-tabs button[aria-selected=true]{background:var(--accent);color:#1d2b16;border-color:var(--accent)}#map-panel{flex:1;min-height:0}#motion-panel{flex:1;overflow:auto;padding:28px}#motion-panel[hidden],#map-panel[hidden]{display:none}#motion{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px}.motion-scene{height:220px}.motion-model{width:70px;height:112px;font-size:32px}.motion-device svg{max-height:180px}.motion-device h3{font-size:18px}@media(max-width:760px){.views{order:1;min-height:460px}#motion-panel{padding:20px}#map-panel #map{min-height:0}.layout{grid-template-rows:65dvh auto}}
 .route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
+.tracker-dot.weak{background:#d58b17;box-shadow:0 0 0 6px #d58b1733,0 3px 12px #17322855}.tracker-dot.weak-offline{background:#718096;box-shadow:0 0 0 6px #d58b1733}.badge.weak,.badge.weak-offline{background:#a96d171f;color:#a96d17}
 </style>
 </head>
 <body>
@@ -60,7 +62,7 @@
 </section>
 <section class="telemetry-panel"><h2>Live telemetry</h2><div id="telemetry"><p class="telemetry-empty">Connect to see all reported fields.</p></div></section>
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
-<footer>Markers show the latest accepted position in the selected period. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. Batched devices sample each minute and upload every three hours; displayed paths can lag.</footer>
+<footer>Green markers show accepted positions; amber markers show approximate weak-signal fixes. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. Batched devices sample each minute and upload every three hours; displayed paths can lag.</footer>
 </aside><section class="views" aria-label="Tracker views">
 <div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button></div>
 <div id="map-panel" role="tabpanel" aria-labelledby="map-tab"><div id="map" aria-label="Tracker location map"></div></div>
@@ -89,7 +91,7 @@ for(const name of ['map','motion']){
 }
 
 const publicDemo={{ public_demo | tojson }};
-let connected=publicDemo,key='',points=[],devices=[],motion=[],busy=false,first=true,generation=0;
+let connected=publicDemo,key='',points=[],weakPoints=[],devices=[],motion=[],busy=false,first=true,generation=0;
 const markers=new Map(), trails=new Map();
 let lastSync=0,routePlayback=null;
 const colors=['#087f85','#e56a24','#7058c7','#d23e67','#2373cc'];
@@ -124,7 +126,7 @@ function drawTelemetry(){
  for(const device of devices){if(selected&&device.device_id!==selected)continue;
   const details=document.createElement('details');details.className='telemetry-device';details.dataset.device=device.device_id;details.open=devices.length===1||expanded.has(device.device_id)||selected===device.device_id;
   const title=document.createElement('summary');title.textContent=device.device_id+' · '+deviceState(device);details.append(title);
-  const seen=document.createElement('p');seen.className='telemetry-empty';seen.textContent='Latest message: '+new Date(device.last_seen).toLocaleString();details.append(seen,telemetryFields(device.telemetry,['device_id']));host.append(details);
+  const seen=document.createElement('p');seen.className='telemetry-empty';seen.textContent='Latest message: '+new Date(device.last_seen).toLocaleString();details.append(seen);const signal=document.createElement('p');signal.className='telemetry-empty';signal.textContent=(device.gps_signal?.label||'GPS quality unknown')+(device.gps_signal?.reason?' · '+device.gps_signal.reason:'');details.append(signal,telemetryFields(device.telemetry,['device_id']));host.append(details);
  }
  if(!host.childElementCount){const empty=document.createElement('p');empty.className='telemetry-empty';empty.textContent=connected?'Waiting for device telemetry.':'Connect to see all reported fields.';host.append(empty);}
 }
@@ -142,16 +144,16 @@ new ResizeObserver(resizeCards).observe($('map'));
 function trackerCard(id,point,device,state){
  const card=document.createElement('section');card.className='tracker-card';
  const title=document.createElement('h3');title.textContent=id;card.append(title);
- const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state==='online'?'Reporting on schedule':state==='offline'?'Report overdue · last known position':'Status unavailable';card.append(badge);
+ const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state.startsWith('weak')?'Weak GPS signal · approximate'+(state==='weak-offline'?' · report overdue':''):state==='online'?'Reporting on schedule':state==='offline'?'Report overdue · last known position':'Status unavailable';card.append(badge);
  const details=document.createElement('dl');
- const values=[['GPS',device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown'],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
+ const values=[['GPS',device?.gps_signal?.label||(device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown')],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
  if(point.battery!=null)values.push(['Battery',point.battery+'%']);
  if(device?.uptime_ms!=null)values.push(['Uptime',Math.floor(device.uptime_ms/60000)+' min']);
  for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;details.append(dt,dd);}card.append(details);
  const heading=document.createElement('h4');heading.textContent='Additional telemetry · latest message';card.append(heading,telemetryFields(device?.telemetry,['device_id','latitude','longitude','speed','battery','gps_fix','uptime_ms']));
- const hint=document.createElement('p');hint.className='hint';hint.textContent=state==='online'?'Green indicates reporting on schedule, not continuous movement.':'This marker stays at the last received GPS position.';card.append(hint);return card;
+ const hint=document.createElement('p');hint.className='hint';hint.textContent=point.weak_signal?'Low-confidence GPS position: '+(point.signal_reason||'weak signal')+'. Route lines still use the original quality filter.':state==='online'?'Green indicates reporting on schedule, not continuous movement.':'This marker stays at the last received GPS position.';card.append(hint);return card;
 }
-const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#09956b"></i>Reporting on schedule</span><span><i class="legend-dot" style="background:#718096"></i>Overdue · last known location</span><span><i class="legend-dot" style="background:#d58b17"></i>Status unavailable</span>';return box;};legend.addTo(map);
+const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#09956b"></i>Reporting on schedule</span><span><i class="legend-dot" style="background:#d58b17"></i>Weak GPS · approximate</span><span><i class="legend-dot" style="background:#718096"></i>Overdue · last known location</span><span><i class="legend-dot" style="background:#d58b17"></i>Status unavailable</span>';return box;};legend.addTo(map);
 let pickerItems=[{value:'',label:'All devices'}],pickerActive=0,pickerSearch='',pickerTypedAt=0;
 function renderDevicePicker(ids,selected){
  const previous=pickerItems[pickerActive]?.value;
@@ -188,9 +190,11 @@ $('device').addEventListener('keydown',event=>{
 document.addEventListener('pointerdown',event=>{if(!event.target.closest('.device-picker'))closePicker();});
 renderDevicePicker([], '');
 function draw(){
- const groups=new Map();
+ const groups=new Map(), weakGroups=new Map();
  const start=new Date();start.setHours(0,0,0,0);
  const cutoff=$('history-window').value==='hour'?Date.now()-3600000:$('history-window').value==='today'?start.getTime():-Infinity;
+ const visibleWeak=weakPoints.filter(p=>Date.parse(p.received_at)>=cutoff);
+ for(const p of visibleWeak)weakGroups.set(p.device_id,p);
  const visiblePoints=points.filter(p=>Date.parse(p.last_observed_at||p.received_at)>=cutoff);
  for(const p of visiblePoints){if(!groups.has(p.device_id))groups.set(p.device_id,[]);groups.get(p.device_id).push(p);}
  const selected=$('device').value,ids=[...new Set([...groups.keys(),...devices.map(d=>d.device_id)])];
@@ -199,30 +203,33 @@ function draw(){
  const motionVersion=JSON.stringify([generation,$('device').value,devices.map(d=>[d.device_id,d.last_seen,Date.now()-Date.parse(d.last_seen)<15000])]);
  if(draw.motionVersion!==motionVersion){drawMotion(devices,motion,$('device').value,connected);draw.motionVersion=motionVersion;}
  if(routePlayback?.active)return;
- $('map-notice').textContent=visiblePoints.length?'Tracking '+groups.size+' device(s) · markers show accepted GPS positions; green means reporting on schedule.':connected?'No accepted GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
+ const weakVisible=visibleWeak.filter(p=>!$('device').value||p.device_id===$('device').value);
+ $('map-notice').textContent=weakVisible.length?'Weak GPS signal · amber markers are approximate. Original route filtering remains active.':visiblePoints.length?'Tracking '+groups.size+' device(s) · markers show accepted GPS positions; green means reporting on schedule.':connected?'No accepted GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
  const visible=new Set(ids.filter(id=>!$('device').value||id===$('device').value));
- for(const [id,marker] of markers)if(!visible.has(id)||!groups.has(id)){layers.removeLayer(marker);markers.delete(id);}
+ for(const [id,marker] of markers)if(!visible.has(id)||(!groups.has(id)&&!weakGroups.has(id))){layers.removeLayer(marker);markers.delete(id);}
  for(const [id,trail] of trails)if(!visible.has(id)||!groups.has(id)){layers.removeLayer(trail);trails.delete(id);}
  let latest=null;
  ids.forEach((id,i)=>{if($('device').value&&id!==$('device').value)return;
- const history=groups.get(id);if(!history?.length)return;const p=history[history.length-1],color=colors[i%colors.length];
+ const history=groups.get(id)||[],weak=weakGroups.get(id),normal=history[history.length-1];
+ const p=weak&&(!normal||Date.parse(weak.received_at)>=Date.parse(normal.last_observed_at||normal.received_at))?weak:normal;
+ if(!p)return;const color=colors[i%colors.length];
  const coordinates=[];
  for(const point of history){if(!coordinates.length||point.route_break)coordinates.push([]);coordinates[coordinates.length-1].push([point.latitude,point.longitude]);}
- if(trails.has(id))trails.get(id).setLatLngs(coordinates);else trails.set(id,L.polyline(coordinates,{color,weight:3,opacity:.4}).addTo(layers));
- const device=devices.find(d=>d.device_id===id),state=deviceState(device);
+ if(history.length){if(trails.has(id))trails.get(id).setLatLngs(coordinates);else trails.set(id,L.polyline(coordinates,{color,weight:3,opacity:.4}).addTo(layers));}
+ const device=devices.find(d=>d.device_id===id),state=p.weak_signal?(deviceState(device)==='offline'?'weak-offline':'weak'):deviceState(device);
  let marker=markers.get(id);
  if(!marker){marker=L.marker([p.latitude,p.longitude],{icon:markerIcon(state),title:id,alt:id+' tracker',keyboard:true}).addTo(layers);marker.bindPopup(trackerCard(id,p,device,state),popupOptions());marker.bindTooltip(id+' · '+state,{direction:'top',offset:[0,-12]});marker._trackerState=state;markers.set(id,marker);}
  else {marker.setLatLng([p.latitude,p.longitude]);if(marker._trackerState!==state){marker.setIcon(markerIcon(state));marker._trackerState=state;}marker.setPopupContent(trackerCard(id,p,device,state));marker.setTooltipContent(id+' · '+state);}
  if(!latest||p.id>latest.id)latest=p;
  });
- if(first&&visiblePoints.length){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
+ if(first&&(visiblePoints.length||visibleWeak.length)){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
 }
 async function refresh(){if(!connected||busy)return;busy=true;const version=generation;
- try{const r=await fetch('/api/positions',{headers:publicDemo?{}:{'X-API-Key':key},cache:'no-store'});if(version!==generation)return;if(!r.ok)throw Error(r.status===401?'Incorrect API key. Please reconnect.':'Unable to fetch positions ('+r.status+').');const data=await r.json();if(version!==generation)return;points=data.points;devices=data.devices||[];motion=data.motion||[];lastSync=Date.now();draw();$('status').textContent=points.length?'Connected · updated '+new Date().toLocaleTimeString():'Connected · waiting for GPS readings.';}
+ try{const r=await fetch('/api/positions',{headers:publicDemo?{}:{'X-API-Key':key},cache:'no-store'});if(version!==generation)return;if(!r.ok)throw Error(r.status===401?'Incorrect API key. Please reconnect.':'Unable to fetch positions ('+r.status+').');const data=await r.json();if(version!==generation)return;points=data.points;weakPoints=data.weak_positions||[];devices=data.devices||[];motion=data.motion||[];lastSync=Date.now();draw();$('status').textContent=weakPoints.length?'Connected · weak GPS signal · updated '+new Date().toLocaleTimeString():points.length?'Connected · updated '+new Date().toLocaleTimeString():'Connected · waiting for GPS readings.';}
  catch(e){if(version===generation)$('status').textContent=e.message;}finally{busy=false;}
 }
 if($('connect'))$('connect').onsubmit=e=>{e.preventDefault();generation++;connected=true;key=$('key').value;$('key').value='';first=true;refresh();};
-if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';routePlayback?.live();points=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
+if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';routePlayback?.live();points=[];weakPoints=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
 $('history-window').onchange=()=>{first=true;draw();};
 $('fit').onclick=fit;setInterval(refresh,1000);
 routePlayback=createRoutePlayback({map,L,

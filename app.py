@@ -10,7 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from route_filter import filter_route
-from route_data import gps_point, sample_time
+from route_data import gps_point, sample_time, gps_signal
 from batch_protocol import decode_batch
 
 from flask import Flask, jsonify, request, render_template, Response
@@ -96,12 +96,17 @@ def create_app(config=None):
         points.sort(key=lambda p: (p["received_at"], p["id"]))
         motion.sort(key=lambda p: (p["received_at"], p["id"]))
         now = datetime.now(timezone.utc)
-        response = jsonify(points=filter_route(points), motion=motion, devices=[{
-            "device_id": device, "last_seen": seen, "gps_fix": bool(fix),
-            "uptime_ms": uptime,
-            "telemetry": json.loads(raw) if raw is not None else {},
-            "online": (now - datetime.fromisoformat(seen)).total_seconds() < contact_window(raw),
-        } for device, seen, fix, uptime, raw in devices])
+        device_status, weak_positions = [], []
+        for device, seen, fix, uptime, raw in devices:
+            telemetry = json.loads(raw) if raw else {}
+            signal, approximate = gps_signal(telemetry, seen)
+            device_status.append(dict(device_id=device, last_seen=seen, gps_fix=bool(fix),
+                                      uptime_ms=uptime, telemetry=telemetry, gps_signal=signal,
+                                      online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
+            if approximate is not None:
+                weak_positions.append(approximate)
+        response = jsonify(points=filter_route(points), motion=motion, devices=device_status,
+                           weak_positions=weak_positions)
         response.headers["Cache-Control"] = "no-store"
         return response
 

@@ -30,3 +30,12 @@ also permits reading `/api/route-history`. There is no public recording-write AP
 The indexed history endpoint can read records older than the live 5,000-reading
 window. It returns at most 50,000 matching samples per request, explicitly flags
 truncation, and asks the viewer to choose a shorter window when that limit is hit.
+
+## Weak-signal display
+
+The live map can show the latest valid low-quality fix as an amber approximate
+marker, labelled Weak GPS signal with satellite count and HDOP when available.
+This is a separate display path: the original route filter is unchanged and
+playback continues to use its accepted points. A bad fix is not added to a route
+merely because an approximate marker is visible. Stale/invalid fixes and fewer
+than four reported satellites do not receive approximate preview markers.

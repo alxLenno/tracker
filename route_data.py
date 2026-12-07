@@ -35,3 +35,33 @@ def gps_point(row_id, received_at, payload):
                 time_estimated=payload.get('clock_estimated') is True or not isinstance(payload.get('sampled_at'), str),
                 motion_rms=imu.get('rms_movement') if isinstance(imu, dict) else None,
                 quality={k: values.get(k) for k in ('hdop', 'satellites', 'fix_age_ms')})
+
+
+def gps_signal(payload, received_at):
+    """Classify the latest fix for display without changing route acceptance."""
+    point = gps_point(-1, received_at, payload)
+    source = payload.get('gps') if isinstance(payload.get('gps'), dict) else payload
+    sats, hdop, age = (source.get(k) for k in ('satellites', 'hdop', 'fix_age_ms'))
+    numeric = lambda x: type(x) in (int, float) and math.isfinite(x)
+    result = dict(status='unknown', label='GPS quality not reported', reason='', satellites=sats, hdop=hdop)
+    if point is None:
+        result.update(status='no_fix', label='No valid GPS fix')
+        return result, None
+    if numeric(age) and (age < 0 or age > 5000):
+        result.update(status='stale', label='GPS fix is stale')
+        return result, None
+    if numeric(sats) and sats < 4:
+        result.update(status='insufficient', label='Insufficient GPS satellites', reason='Fewer than 4 satellites')
+        return result, None
+    reasons = []
+    if numeric(sats) and sats == 4:
+        reasons.append('4 satellites')
+    if numeric(hdop) and (hdop <= 0 or hdop > 5):
+        reasons.append('HDOP '+str(hdop))
+    if reasons:
+        result.update(status='weak', label='Weak GPS signal', reason=' · '.join(reasons))
+        point.update(weak_signal=True, signal_reason=result['reason'])
+        return result, point
+    if numeric(sats) and numeric(hdop):
+        result.update(status='good', label='GPS signal good')
+    return result, None
