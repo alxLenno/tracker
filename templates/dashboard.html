@@ -120,13 +120,14 @@ function telemetryFields(payload,excluded=[]){
  if(!root.childElementCount){const empty=document.createElement('p');empty.className='telemetry-empty';empty.textContent='No additional fields in the latest message.';root.append(empty);}
  return root;
 }
+function gpsNumber(value){return typeof value==='number'&&Number.isFinite(value)&&value>=0?String(value):'Not reported';}
 function drawTelemetry(){
  const host=$('telemetry'),expanded=new Set([...host.querySelectorAll('details[open]')].map(el=>el.dataset.device));
  host.replaceChildren();const selected=$('device').value;
  for(const device of devices){if(selected&&device.device_id!==selected)continue;
   const details=document.createElement('details');details.className='telemetry-device';details.dataset.device=device.device_id;details.open=devices.length===1||expanded.has(device.device_id)||selected===device.device_id;
   const title=document.createElement('summary');title.textContent=device.device_id+' · '+deviceState(device);details.append(title);
-  const seen=document.createElement('p');seen.className='telemetry-empty';seen.textContent='Latest message: '+new Date(device.last_seen).toLocaleString();details.append(seen);const signal=document.createElement('p');signal.className='telemetry-empty';signal.textContent=(device.gps_signal?.label||'GPS quality unknown')+(device.gps_signal?.reason?' · '+device.gps_signal.reason:'');details.append(signal,telemetryFields(device.telemetry,['device_id']));host.append(details);
+  const seen=document.createElement('p');seen.className='telemetry-empty';seen.textContent='Latest message: '+new Date(device.last_seen).toLocaleString();details.append(seen);const signal=document.createElement('p');signal.className='telemetry-empty';signal.textContent=(device.gps_signal?.label||'GPS quality unknown')+' · Satellites: '+gpsNumber(device.gps_signal?.satellites)+' · HDOP: '+gpsNumber(device.gps_signal?.hdop);details.append(signal,telemetryFields(device.telemetry,['device_id']));host.append(details);
  }
  if(!host.childElementCount){const empty=document.createElement('p');empty.className='telemetry-empty';empty.textContent=connected?'Waiting for device telemetry.':'Connect to see all reported fields.';host.append(empty);}
 }
@@ -146,7 +147,7 @@ function trackerCard(id,point,device,state){
  const title=document.createElement('h3');title.textContent=id;card.append(title);
  const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state.startsWith('weak')?'Weak GPS signal · approximate'+(state==='weak-offline'?' · report overdue':''):state==='online'?'Reporting on schedule':state==='offline'?'Report overdue · last known position':'Status unavailable';card.append(badge);
  const details=document.createElement('dl');
- const values=[['GPS',device?.gps_signal?.label||(device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown')],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
+ const values=[['GPS',device?.gps_signal?.label||(device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown')],['Satellites (latest)',gpsNumber(device?.gps_signal?.satellites)],['HDOP (latest)',gpsNumber(device?.gps_signal?.hdop)],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
  if(point.battery!=null)values.push(['Battery',point.battery+'%']);
  if(device?.uptime_ms!=null)values.push(['Uptime',Math.floor(device.uptime_ms/60000)+' min']);
  for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;details.append(dt,dd);}card.append(details);
