@@ -159,7 +159,7 @@ def create_app(config=None):
         device = request.headers.get("X-Device-ID", "")
         batch_id = request.headers.get("X-Batch-ID", "")
         interval = request.headers.get("X-Report-Interval", "10800")
-        if interval not in ("60", "10800"):
+        if interval not in ("60", "180", "10800"):
             return jsonify(error="Unsupported reporting interval"), 400
         try:
             status, count = store_batch(app.config["DATABASE"], request.get_data(), device,

@@ -37,7 +37,7 @@ extern QueueHandle_t uploadQueue;
 
 // ── Shared timing constants ───────────────────────────────────────────────
 constexpr uint32_t MAX_FIX_AGE_MS     = 5000;
-constexpr uint32_t UPLOAD_INTERVAL_MS = 60000;
+constexpr uint32_t UPLOAD_INTERVAL_MS = 180000;
 constexpr uint32_t MAX_UPLOAD_AGE_MS  = 60000;
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────

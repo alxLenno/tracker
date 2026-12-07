@@ -37,6 +37,16 @@ class MQTTBridgeTest(unittest.TestCase):
         self.assertEqual(self.calls[0],(('t/tracker-001/a/batch1',b'ok'),{'qos':1,'retain':False}))
         self.assertIsNotNone(self.bridge.last_received_at)
 
+    def test_three_minute_report_is_committed_with_correct_intervals(self):
+        self.message.topic='t/tracker-001/u/180/batch1'
+        self.bridge.on_message(self.client,None,self.message)
+        self.assertEqual(len(self.calls),1)
+        import json
+        with sqlite3.connect(self.db) as db:
+            payload=json.loads(db.execute('SELECT payload FROM readings').fetchone()[0])
+        self.assertEqual(payload['report_interval_s'],180)
+        self.assertEqual(payload['sample_interval_s'],180)
+
     def test_bad_topics_retained_and_malformed_payload_are_not_acked(self):
         for field,value in [('topic','t/other'),('retain',True),('payload',b'bad')]:
             invalid=SimpleNamespace(**{**vars(self.message),field:value})

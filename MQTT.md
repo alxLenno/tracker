@@ -8,7 +8,7 @@ dashboard remain available; route filtering is unchanged.
 ## Authentication and delivery
 
 The Mosquitto service allows no anonymous clients. The device account can publish
-only `t/<device-id>/u/60/<batch-id>` and subscribe only to its own
+only the configured reporting topics (currently `t/<device-id>/u/180/<batch-id>`) and subscribe only to its own
 `t/<device-id>/a/<batch-id>` acknowledgements. The backend account can read
 upload topics and publish acknowledgement topics, but cannot upload readings.
 The device username matches its configured device ID. No password or private key
@@ -23,9 +23,9 @@ cause retries with unchanged batch IDs and bytes; storage remains idempotent.
 Retained upload messages and unexpected topics are rejected.
 
 The firmware keeps the verified TLS connection open, calls the MQTT client loop
-while waiting for minute samples, and reconnects after connection loss. It logs
+while waiting for three-minute samples, and reconnects after connection loss. It logs
 a session number and encrypted TX/RX counters so connection reuse can be measured.
-The existing six-hour RAM backlog limit still applies; a power loss loses pending
+The 360-record RAM backlog holds up to 18 hours at this interval; a power loss loses pending
 RAM samples. No daily allowance limit is applied in the current configuration.
 
 ## Broker service
@@ -86,4 +86,4 @@ ESP_SSLClient auto-detects only a fixed list of standard secure ports. The
 hostname connection, rejects plaintext writes and numeric-IP fallback, and
 flushes complete MQTT packets before waiting for replies. A native regression
 test checks this contract at a nonstandard port. The TLS idle-session timeout is
-longer than the MQTT keepalive so minute reporting can reuse the session.
+longer than the MQTT keepalive so three-minute reporting can reuse the session.

@@ -31,7 +31,7 @@ def decode_batch(raw, device, now, report_interval_s=10800):
                        speed_kmh=None if speed == 65535 else speed/10,
                        hdop=None if hdop == 255 else hdop/10, satellites=sats)
         payload = dict(device_id=device, sampled_at=datetime.fromtimestamp(epoch, timezone.utc).isoformat(),
-                       sample_interval_s=60, report_interval_s=report_interval_s, clock_estimated=bool(flags & 4), gps=gps)
+                       sample_interval_s=180 if report_interval_s == 180 else 60, report_interval_s=report_interval_s, clock_estimated=bool(flags & 4), gps=gps)
         if flags & 2 and rms != 65535:
             payload['imu'] = {'rms_movement': rms/1000}
         result.append(payload)

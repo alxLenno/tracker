@@ -19,7 +19,7 @@ class BatchConflict(BatchError):
 def store_batch(database, raw, device, batch_id, interval=60, now=None):
     if not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', device) or not re.fullmatch(r'[A-Za-z0-9_-]{1,80}', batch_id):
         raise BatchError('Invalid device or batch ID')
-    if interval not in (60, 10800):
+    if interval not in (60, 180, 10800):
         raise BatchError('Unsupported reporting interval')
     if len(raw) > 64*1024:
         raise BatchError('Batch too large')

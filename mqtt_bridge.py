@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 from batch_ingest import BatchError, store_batch
 
-TOPIC = re.compile(r't/([A-Za-z0-9_-]{1,128})/u/(60|10800)/([A-Za-z0-9_-]{1,80})')
+TOPIC = re.compile(r't/([A-Za-z0-9_-]{1,128})/u/(60|180|10800)/([A-Za-z0-9_-]{1,80})')
 
 
 class MQTTBridge:

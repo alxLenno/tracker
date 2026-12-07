@@ -113,7 +113,7 @@ static void mqttTask(void *){
                     (unsigned long)(tcp.tx-beforeTx),(unsigned long)(tcp.rx-beforeRx));
       published=false;
     }
-    if(published&&uint32_t(millis()-lastPublish)<60000)continue;
+    if(published&&uint32_t(millis()-lastPublish)<UPLOAD_INTERVAL_MS)continue;
     if(!frozen){
       frozen=count;memcpy(packet,"TRK1",4);put16(packet+4,frozen);
       uint32_t previous=0;bool valid=true;
@@ -125,7 +125,7 @@ static void mqttTask(void *){
       }
       if(!valid){frozen=0;Serial.println("[MQTT] Invalid sample clock; retaining backlog.");continue;}
       snprintf(batchId,sizeof(batchId),"%s-%lu",bootId,(unsigned long)++sequence);
-      snprintf(publishTopic,sizeof(publishTopic),"t/%s/u/60/%s",TRACKER_DEVICE_ID,batchId);
+      snprintf(publishTopic,sizeof(publishTopic),"t/%s/u/%lu/%s",TRACKER_DEVICE_ID,(unsigned long)(UPLOAD_INTERVAL_MS/1000),batchId);
       snprintf(expectedAck,sizeof(expectedAck),"t/%s/a/%s",TRACKER_DEVICE_ID,batchId);
     }
     exchangeTx=tcp.tx;exchangeRx=tcp.rx;lastPublish=millis();published=true;acknowledged=false;
@@ -140,6 +140,6 @@ void uploaderInit(){
   if(!uploadQueue||xTaskCreate(mqttTask,"tracker-mqtt",24576,nullptr,0,nullptr)!=pdPASS){
     Serial.println("[MQTT] Task allocation failed.");while(true)delay(1000);
   }
-  Serial.println("[MQTT] One-minute compact reports over persistent verified TLS; daily cap disabled.");
+  Serial.println("[MQTT] Three-minute compact reports over persistent verified TLS; daily cap disabled.");
 }
 #endif
