@@ -39,9 +39,15 @@ It is a base64-encoded gzip tar archive with only these files: `ca.pem`,
 hashed at startup), and `acl`. The entrypoint removes the archive, hashes the
 password file, restricts runtime file ownership, and starts Mosquitto.
 
-The server certificate SAN must include the public TCP proxy hostname. The
+The server certificate SAN includes the public TCP proxy hostname and the
+private `tracker-mqtt.railway.internal` hostname. The ESP32 uses the public TCP
+proxy; the Python subscriber uses Railway private networking on port 8883. The
+broker listener accepts IPv4 and IPv6. The
 private CA is trusted explicitly by both Python and the ESP32; hostname and
-certificate validation are not disabled. Local provisioning material is under
+certificate validation are not disabled. Certificates include CA/leaf subject
+and authority key identifiers plus appropriate key-usage extensions. Validate
+the chain with OpenSSL 3 `openssl verify -x509_strict -CAfile ca.pem server.pem`
+before deployment, because modern Python uses strict certificate verification. Local provisioning material is under
 `output/mqtt-secrets/`, excluded from Git with private file permissions. Preserve
 that directory securely for credential/certificate rotation. The current broker
 leaf certificate is valid for two years; rotate it before expiry using the

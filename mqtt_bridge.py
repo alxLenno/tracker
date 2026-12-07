@@ -28,6 +28,10 @@ class MQTTBridge:
         else:
             self.logger.warning('MQTT subscriber connection rejected: %s', reason_code)
 
+    def on_connect_fail(self, client, userdata):
+        self.connected = False
+        self.logger.warning('MQTT TCP/TLS connection failed; retrying automatically')
+
     def on_disconnect(self, client, userdata, disconnect_flags, reason_code, properties):
         self.connected = False
         self.logger.warning('MQTT subscriber disconnected; reconnecting automatically')
@@ -67,7 +71,9 @@ class MQTTBridge:
         self.client.tls_set_context(context)
         self.client.reconnect_delay_set(min_delay=1, max_delay=30)
         self.client.max_queued_messages_set(100)
+        self.client.enable_logger(self.logger)
         self.client.on_connect = self.on_connect
+        self.client.on_connect_fail = self.on_connect_fail
         self.client.on_disconnect = self.on_disconnect
         self.client.on_message = self.on_message
         self.client.connect_async(host, port, keepalive=180)
