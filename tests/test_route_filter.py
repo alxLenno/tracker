@@ -98,3 +98,11 @@ class RouteFilterTest(unittest.TestCase):
             dict(self.point(i*15, north=20*i, speed=4.2, hdop=4.38), motion_rms=.03)
             for i in range(1, 5)]
         self.assertEqual(len(filter_route(points)), 1)
+
+    def test_quiet_stationary_anchor_releases_across_large_relocation(self):
+        points = [dict(self.point(0, north=0, speed=0.5), motion_rms=.003),
+                  dict(self.point(86400, north=10000, speed=0.8), motion_rms=.003)]
+        result = filter_route(points)
+        self.assertEqual(len(result), 2)
+        self.assertTrue(result[1]['route_break'])
+        self.assertAlmostEqual(result[1]['latitude']*111195, 10000, places=3)

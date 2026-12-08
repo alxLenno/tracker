@@ -7,7 +7,7 @@ import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
-from route_filter import filter_route
+from route_filter import filter_route, distance_m
 from route_data import gps_point, sample_time, gps_signal
 from batch_ingest import store_batch, BatchError
 
@@ -94,17 +94,27 @@ def create_app(config=None):
                 ON t.device_id=d.device_id ORDER BY d.device_id""").fetchall()
         points.sort(key=lambda p: (p["received_at"], p["id"]))
         motion.sort(key=lambda p: (p["received_at"], p["id"]))
+        filtered_points = filter_route(points)
+        latest_accepted = {}
+        for p in filtered_points:
+            latest_accepted[p["device_id"]] = p
         now = datetime.now(timezone.utc)
         device_status, weak_positions = [], []
         for device, seen, fix, uptime, raw in devices:
             telemetry = json.loads(raw) if raw else {}
             signal, approximate = gps_signal(telemetry, seen)
+            if approximate is None:
+                latest_fix = gps_point(-1, seen, telemetry)
+                accepted = latest_accepted.get(device)
+                if latest_fix is not None and (accepted is None or distance_m(accepted, latest_fix) > 100):
+                    approximate = dict(latest_fix, weak_signal=True,
+                                       signal_reason=signal.get("reason") or "Pending route confirmation")
             device_status.append(dict(device_id=device, last_seen=seen, gps_fix=bool(fix),
                                       uptime_ms=uptime, telemetry=telemetry, gps_signal=signal,
                                       online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
             if approximate is not None:
                 weak_positions.append(approximate)
-        response = jsonify(points=filter_route(points), motion=motion, devices=device_status,
+        response = jsonify(points=filtered_points, motion=motion, devices=device_status,
                            weak_positions=weak_positions)
         response.headers["Cache-Control"] = "no-store"
         return response

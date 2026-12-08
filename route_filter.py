@@ -42,7 +42,7 @@ def filter_route(points):
             elapsed = (datetime.fromisoformat(point['received_at']) -
                        datetime.fromisoformat(previous['received_at'])).total_seconds()
             distance = distance_m(previous, point)
-            if quiet_fix(previous) and elapsed >= 0:
+            if quiet_fix(previous) and 0 <= elapsed <= 1800 and distance <= 300:
                 if quiet_fix(point):
                     previous['last_observed_at'] = point['received_at']
                     previous['stationary_held'] = True

@@ -47,15 +47,11 @@ def gps_signal(payload, received_at):
     if point is None:
         result.update(status='no_fix', label='No valid GPS fix')
         return result, None
-    if numeric(age) and (age < 0 or age > 5000):
-        result.update(status='stale', label='GPS fix is stale')
-        return result, None
-    if numeric(sats) and sats < 4:
-        result.update(status='insufficient', label='Insufficient GPS satellites', reason='Fewer than 4 satellites')
-        return result, None
     reasons = []
-    if numeric(sats) and sats == 4:
-        reasons.append('4 satellites')
+    if numeric(age) and (age < 0 or age > 5000):
+        reasons.append('Stale fix')
+    if numeric(sats) and sats < 4:
+        reasons.append(f'{int(sats)} satellites' if sats >= 0 else 'Fewer than 4 satellites')
     if numeric(hdop) and (hdop <= 0 or hdop > 5):
         reasons.append('HDOP '+str(hdop))
     if reasons:
