@@ -3,6 +3,7 @@ import hmac
 import json
 import os
 import math
+import re
 import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
@@ -45,6 +46,16 @@ def create_app(config=None):
         db.execute("""CREATE TABLE IF NOT EXISTS batches (
             device_id TEXT NOT NULL, batch_id TEXT NOT NULL, received_at TEXT NOT NULL,
             record_count INTEGER NOT NULL, digest TEXT NOT NULL, PRIMARY KEY (device_id, batch_id))""")
+        db.execute("""CREATE TABLE IF NOT EXISTS device_config (
+            device_id TEXT PRIMARY KEY,
+            interval_ms INTEGER NOT NULL,
+            updated_at TEXT NOT NULL
+        )""")
+
+    def device_interval_ms(device_id, default=60000):
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            row = db.execute("SELECT interval_ms FROM device_config WHERE device_id=?", (device_id,)).fetchone()
+        return int(row[0]) if row else default
 
     with sqlite3.connect(app.config["DATABASE"]) as db:
         db.execute("""CREATE INDEX IF NOT EXISTS readings_device_sample ON readings (
@@ -92,6 +103,7 @@ def create_app(config=None):
             devices = db.execute("""SELECT d.device_id, d.last_seen, d.gps_fix,
                 d.uptime_ms, t.payload FROM devices d LEFT JOIN device_telemetry t
                 ON t.device_id=d.device_id ORDER BY d.device_id""").fetchall()
+            configs = dict(db.execute("SELECT device_id, interval_ms FROM device_config").fetchall())
         points.sort(key=lambda p: (p["received_at"], p["id"]))
         motion.sort(key=lambda p: (p["received_at"], p["id"]))
         filtered_points = filter_route(points)
@@ -111,6 +123,7 @@ def create_app(config=None):
                                        signal_reason=signal.get("reason") or "Pending route confirmation")
             device_status.append(dict(device_id=device, last_seen=seen, gps_fix=bool(fix),
                                       uptime_ms=uptime, telemetry=telemetry, gps_signal=signal,
+                                      transmit_interval_ms=int(configs[device]) if device in configs else 60000,
                                       online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
             if approximate is not None:
                 weak_positions.append(approximate)
@@ -118,6 +131,38 @@ def create_app(config=None):
                            weak_positions=weak_positions)
         response.headers["Cache-Control"] = "no-store"
         return response
+
+    @app.route("/api/device-config", methods=["GET", "POST"])
+    def device_config():
+        supplied = request.headers.get("X-API-Key", "")
+        if not app.config["PUBLIC_DEMO"] and not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
+            return jsonify(error="Unauthorized"), 401
+        if request.method == "POST":
+            data = request.get_json(silent=True)
+            if not isinstance(data, dict):
+                return jsonify(error="Body must be a JSON object"), 400
+            device = data.get("device_id", "")
+            interval_ms = data.get("interval_ms")
+            if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device):
+                return jsonify(error="Invalid device_id"), 400
+            if type(interval_ms) is not int or not 100 <= interval_ms <= 60000:
+                return jsonify(error="interval_ms must be an integer between 100 and 60000"), 400
+            updated_at = datetime.now(timezone.utc).isoformat()
+            with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+                db.execute("""INSERT INTO device_config VALUES (?, ?, ?)
+                    ON CONFLICT(device_id) DO UPDATE SET interval_ms=excluded.interval_ms,
+                    updated_at=excluded.updated_at""", (device, interval_ms, updated_at))
+            bridge = app.extensions.get("mqtt_bridge")
+            pushed = bool(bridge and bridge.publish_config(device, interval_ms))
+            return jsonify(device_id=device, interval_ms=interval_ms, updated_at=updated_at, mqtt_pushed=pushed)
+        device = request.args.get("device_id", "")
+        if device:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device):
+                return jsonify(error="Invalid device_id"), 400
+            return jsonify(device_id=device, interval_ms=device_interval_ms(device), min_ms=100, max_ms=60000)
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            rows = db.execute("SELECT device_id, interval_ms, updated_at FROM device_config ORDER BY device_id").fetchall()
+        return jsonify(configs={d: {"interval_ms": int(ms), "updated_at": ts} for d, ms, ts in rows}, min_ms=100, max_ms=60000)
 
     @app.get("/api/route-history")
     def route_history():
@@ -176,7 +221,10 @@ def create_app(config=None):
                                         batch_id, int(interval))
         except BatchError as error:
             return jsonify(error=str(error)), error.status
-        return Response(status=status, headers={"X-Accepted-Records": str(count)} if status==201 else {})
+        headers = {"X-Transmit-Interval-Ms": str(device_interval_ms(device))}
+        if status == 201:
+            headers["X-Accepted-Records"] = str(count)
+        return Response(status=status, headers=headers)
 
     @app.post("/api/tracker")
     def receive():
@@ -215,7 +263,10 @@ def create_app(config=None):
                     (received_at, json.dumps(payload)),
                 )
                 reading_id = cursor.lastrowid
-        return jsonify(status="received", id=reading_id, received_at=received_at), 201
+        interval_ms = device_interval_ms(device)
+        response = jsonify(status="received", id=reading_id, received_at=received_at, interval_ms=interval_ms)
+        response.headers["X-Transmit-Interval-Ms"] = str(interval_ms)
+        return response, 201
 
     @app.errorhandler(413)
     def too_large(error):

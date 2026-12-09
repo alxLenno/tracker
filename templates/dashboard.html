@@ -39,6 +39,25 @@
 <button id="fit" class="secondary">Fit all positions</button>
 <label class="check"><input id="follow" type="checkbox" checked> Follow selected device</label>
 <div class="metric"><small>Devices in history</small><strong id="count">—</strong></div>
+<section class="route-recorder" aria-label="Transmission interval">
+<h2>Transmission interval</h2>
+<label for="interval-preset">Preset (100 ms – 1 min)</label>
+<select id="interval-preset">
+<option value="100">100 ms</option>
+<option value="250">250 ms</option>
+<option value="500">500 ms</option>
+<option value="1000">1 s (1000 ms)</option>
+<option value="2000">2 s</option>
+<option value="5000">5 s</option>
+<option value="10000">10 s</option>
+<option value="30000">30 s</option>
+<option value="60000" selected>60 s (1 min)</option>
+</select>
+<label for="interval-ms">Custom interval (ms)</label>
+<input id="interval-ms" type="number" min="100" max="60000" step="100" value="60000">
+<button type="button" id="interval-save">Apply interval</button>
+<p id="interval-status" role="status" aria-live="polite">Range: 100 ms to 60,000 ms. Pushed immediately over MQTT or on next HTTP upload.</p>
+</section>
 <section class="route-recorder" aria-label="Route recording and playback">
 <h2>Route recordings</h2>
 <label for="record-name">Recording name (optional)</label><input id="record-name" maxlength="80" placeholder="e.g. Morning trip">
@@ -225,8 +244,36 @@ function draw(){
  });
  if(first&&(visiblePoints.length||visibleWeak.length)){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
 }
+let intervalDirty=false,lastIntervalDevice=null;
+function syncIntervalUi(){
+ const id=$('device').value||(devices.length===1?devices[0].device_id:'');
+ const dev=devices.find(d=>d.device_id===id);
+ if(!dev||typeof dev.transmit_interval_ms!=='number')return;
+ if(intervalDirty&&lastIntervalDevice===id)return;
+ lastIntervalDevice=id;
+ $('interval-ms').value=String(dev.transmit_interval_ms);
+ const preset=$('interval-preset');
+ if([...preset.options].some(o=>Number(o.value)===dev.transmit_interval_ms))preset.value=String(dev.transmit_interval_ms);
+}
+$('interval-preset').onchange=()=>{$('interval-ms').value=$('interval-preset').value;intervalDirty=true;};
+$('interval-ms').oninput=()=>{intervalDirty=true;};
+$('interval-save').onclick=async()=>{
+ const deviceId=$('device').value||(devices.length===1?devices[0].device_id:'tracker-001');
+ const ms=Math.round(Number($('interval-ms').value));
+ if(!Number.isInteger(ms)||ms<100||ms>60000){$('interval-status').textContent='Enter an integer between 100 and 60000 ms.';return;}
+ $('interval-save').disabled=true;$('interval-status').textContent='Saving '+ms+' ms for '+deviceId+'…';
+ try{
+  const headers={'Content-Type':'application/json'};if(!publicDemo&&key)headers['X-API-Key']=key;
+  const r=await fetch('/api/device-config',{method:'POST',headers,body:JSON.stringify({device_id:deviceId,interval_ms:ms})});
+  const data=await r.json();if(!r.ok)throw Error(data.error||'Could not update interval');
+  intervalDirty=false;
+  $('interval-status').textContent=deviceId+': '+data.interval_ms+' ms saved'+(data.mqtt_pushed?' · pushed via MQTT':' · applies on next device check-in')+'.';
+  refresh();
+ }catch(e){$('interval-status').textContent=e.message;}
+ finally{$('interval-save').disabled=false;}
+};
 async function refresh(){if(!connected||busy)return;busy=true;const version=generation;
- try{const r=await fetch('/api/positions',{headers:publicDemo?{}:{'X-API-Key':key},cache:'no-store'});if(version!==generation)return;if(!r.ok)throw Error(r.status===401?'Incorrect API key. Please reconnect.':'Unable to fetch positions ('+r.status+').');const data=await r.json();if(version!==generation)return;points=data.points;weakPoints=data.weak_positions||[];devices=data.devices||[];motion=data.motion||[];lastSync=Date.now();draw();$('status').textContent=weakPoints.length?'Connected · weak GPS signal · updated '+new Date().toLocaleTimeString():points.length?'Connected · updated '+new Date().toLocaleTimeString():'Connected · waiting for GPS readings.';}
+ try{const r=await fetch('/api/positions',{headers:publicDemo?{}:{'X-API-Key':key},cache:'no-store'});if(version!==generation)return;if(!r.ok)throw Error(r.status===401?'Incorrect API key. Please reconnect.':'Unable to fetch positions ('+r.status+').');const data=await r.json();if(version!==generation)return;points=data.points;weakPoints=data.weak_positions||[];devices=data.devices||[];motion=data.motion||[];lastSync=Date.now();syncIntervalUi();draw();$('status').textContent=weakPoints.length?'Connected · weak GPS signal · updated '+new Date().toLocaleTimeString():points.length?'Connected · updated '+new Date().toLocaleTimeString():'Connected · waiting for GPS readings.';}
  catch(e){if(version===generation)$('status').textContent=e.message;}finally{busy=false;}
 }
 if($('connect'))$('connect').onsubmit=e=>{e.preventDefault();generation++;connected=true;key=$('key').value;$('key').value='';first=true;refresh();};

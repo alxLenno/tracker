@@ -4,6 +4,7 @@ import json
 import base64
 import os
 import re
+import sqlite3
 import ssl
 from datetime import datetime, timezone
 
@@ -52,6 +53,23 @@ class MQTTBridge:
             return
         self.last_received_at = datetime.now(timezone.utc).isoformat()
         client.publish('t/'+device+'/a/'+batch_id, b'ok', qos=1, retain=False)
+        interval_ms = self._configured_interval_ms(device)
+        if interval_ms is not None:
+            client.publish('t/'+device+'/a/cfg', f'cfg:{interval_ms}'.encode('ascii'), qos=1, retain=False)
+
+    def _configured_interval_ms(self, device):
+        try:
+            with sqlite3.connect(self.database, timeout=5) as db:
+                row = db.execute('SELECT interval_ms FROM device_config WHERE device_id=?', (device,)).fetchone()
+            return int(row[0]) if row else None
+        except sqlite3.Error:
+            return None
+
+    def publish_config(self, device, interval_ms):
+        if not self.client or not self.connected:
+            return False
+        self.client.publish('t/'+device+'/a/cfg', f'cfg:{int(interval_ms)}'.encode('ascii'), qos=1, retain=False)
+        return True
 
     def start(self):
         import paho.mqtt.client as mqtt

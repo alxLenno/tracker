@@ -20,7 +20,7 @@ def decode_batch(raw, device, now, report_interval_s=10800):
         epoch, lat, lon, speed, hdop, sats, rms, flags, reserved = RECORD.unpack_from(raw, HEADER.size + index * RECORD.size)
         if flags & ~7 or reserved:
             raise ValueError('Unsupported record flags')
-        if not 1735689600 <= epoch <= int(now.timestamp()) + 300 or epoch <= previous:
+        if not 1735689600 <= epoch <= int(now.timestamp()) + 300 or epoch < previous:
             raise ValueError('Invalid or unordered sample timestamps')
         previous = epoch
         if flags & 1 and not (-90000000 <= lat <= 90000000 and -180000000 <= lon <= 180000000):
