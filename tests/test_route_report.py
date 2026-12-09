@@ -212,6 +212,29 @@ class RouteReportTests(unittest.TestCase):
         moved_coords = [(i["lat"], i["lon"]) for i in pos2["signal_track"] if i["lat"] is not None]
         self.assertIn((-1.2659, 36.8121), moved_coords)
 
+    def test_1hz_indoor_kalman_speed_glide_and_initial_weak_anchor_stay_locked(self):
+        # Initial weak fix 200 m east while still -> first good fix at real desk -> 5-second 1 Hz fake 11 km/h glide!
+        seq = [
+            ("2026-12-09T10:49:30+00:00", -1.26420, 36.81350, 4, 5.1, 1.0, 0.003),  # initial weak fix
+            ("2026-12-09T11:34:32+00:00", -1.26488, 36.81145, 5, 2.1, 1.5, 0.003),  # real good anchor
+            ("2026-12-09T11:55:00+00:00", -1.26486, 36.81146, 5, 2.0, 1.1, 0.003),  # still stationary
+            ("2026-12-09T12:09:20+00:00", -1.26485, 36.81147, 6, 2.1, 3.1, 0.003),  # still stationary
+            ("2026-12-09T12:09:23+00:00", -1.26437, 36.81154, 6, 1.1, 9.9, 0.004),  # 1 Hz Kalman glide
+            ("2026-12-09T12:09:24+00:00", -1.26434, 36.81155, 6, 1.1, 11.4, 0.003),
+            ("2026-12-09T12:09:25+00:00", -1.26431, 36.81155, 5, 1.6, 11.2, 0.003),
+            ("2026-12-09T12:09:26+00:00", -1.26430, 36.81156, 6, 1.6, 8.6, 0.003),
+            ("2026-12-09T12:09:27+00:00", -1.26429, 36.81156, 6, 1.6, 7.4, 0.003),
+        ]
+        for ts, lat, lon, sats, hdop, spd, rms in seq:
+            self._post(dict(device_id="tracker-001", sampled_at=ts,
+                            gps=dict(fix=True, latitude=lat, longitude=lon, satellites=sats, hdop=hdop, speed_kmh=spd),
+                            imu=dict(rms_movement=rms)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        # Both filtered points AND signal_track stay locked at ONE single coordinate (-1.26488, 36.81145)!
+        self.assertEqual(len(pos["points"]), 1)
+        unique_coords = {(i["lat"], i["lon"]) for i in pos["signal_track"] if i["lat"] is not None}
+        self.assertEqual(unique_coords, {(-1.26488, 36.81145)})
+
 
 if __name__ == "__main__":
     unittest.main()

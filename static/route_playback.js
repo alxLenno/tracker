@@ -100,11 +100,10 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
         if(trail)trail.clearLayers();else trail=L.layerGroup().addTo(group);
         for(const seg of state.segs){
           const color=SIGNAL_COLORS[seg.status]||SIGNAL_COLORS.unknown;
-          if(seg.coords.length===1)L.circleMarker(seg.coords[0],{radius:4,color,weight:1.5,fillColor:color,fillOpacity:.9}).addTo(trail);
-          else L.polyline(seg.coords,{color,weight:seg.status==='no_fix'?3.5:4.5,opacity:.9,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trail);
-        }
-        for(const d of state.dropouts){
-          L.circleMarker([d.lat,d.lon],{radius:5,color:'#fff',weight:1.5,fillColor:'#ef4444',fillOpacity:.95}).addTo(trail);
+          if(seg.coords.length<2)continue;
+          const span=seg.coords.some(pt=>Math.hypot(pt[0]-seg.coords[0][0],pt[1]-seg.coords[0][1])>=0.0002);
+          if(!span)continue;
+          L.polyline(seg.coords,{color,weight:seg.status==='no_fix'?3.5:4.5,opacity:.9,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trail);
         }
         if(state.lastCoord){
           const color=SIGNAL_COLORS[state.lastStatus]||SIGNAL_COLORS.unknown;

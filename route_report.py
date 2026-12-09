@@ -131,13 +131,20 @@ def build_signal_track(rows):
 
             if has_imu:
                 # Motion-aware stationary lock when IMU telemetry is present
-                if imu_still and not (status == "good" and spd_moving):
-                    # IMU confirms device is stationary: never let weak/multipath drift create fake tracks
+                if imu_still:
                     if not anchor.get("_good_anchor") and status == "good" and step_m <= 500:
-                        # Upgrade initial weak anchor once to the first strong fix at this spot
+                        # Upgrade initial stationary weak anchor in-place to the first strong fix
+                        old_lat, old_lon = anchor["lat"], anchor["lon"]
+                        new_lat, new_lon = round(lat, 6), round(lon, 6)
+                        for prev_item in track:
+                            if (prev_item["device_id"] == device and prev_item["lat"] is not None
+                                    and abs(prev_item["lat"] - old_lat) < 1e-6
+                                    and abs(prev_item["lon"] - old_lon) < 1e-6):
+                                prev_item["lat"], prev_item["lon"] = new_lat, new_lon
+                                prev_item["_good_anchor"] = True
                         pending_move.pop(device, None)
-                    elif status == "good" and step_m > 400:
-                        # Possibly relocated while powered off/in tunnel; require 2 nearby strong fixes to confirm
+                    elif status == "good" and step_m > 300:
+                        # Possibly relocated while powered off/in tunnel; require 2 nearby strong fixes
                         cand = pending_move.get(device)
                         if cand and distance_m({"latitude": cand["lat"], "longitude": cand["lon"]},
                                                {"latitude": lat, "longitude": lon}) <= 80:
@@ -147,18 +154,35 @@ def build_signal_track(rows):
                             else:
                                 lat, lon = anchor["lat"], anchor["lon"]
                         else:
-                            pending_move[device] = dict(lat=lat, lon=lon, count=1)
+                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
+                                                        first_t=sampled_at, count=1)
+                            lat, lon = anchor["lat"], anchor["lon"]
+                    elif status == "good" and spd_moving and step_m >= 30:
+                        # Quiet-IMU high-speed travel: require >=3 samples, >=15s, >=100m from anchor, >=50m progress
+                        cand = pending_move.get(device)
+                        if cand:
+                            t0 = _parse_ts(cand["first_t"])
+                            span = (t_cur - t0).total_seconds() if (t0 and t_cur) else 0.0
+                            prog = distance_m({"latitude": cand["first_lat"], "longitude": cand["first_lon"]},
+                                              {"latitude": lat, "longitude": lon})
+                            cand["count"] += 1
+                            cand["lat"], cand["lon"] = lat, lon
+                            if cand["count"] >= 3 and span >= 15 and step_m >= 100 and prog >= 50:
+                                pending_move.pop(device, None)
+                            else:
+                                lat, lon = anchor["lat"], anchor["lon"]
+                        else:
+                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
+                                                        first_t=sampled_at, count=1)
                             lat, lon = anchor["lat"], anchor["lon"]
                     else:
                         pending_move.pop(device, None)
                         lat, lon = anchor["lat"], anchor["lon"]
                 else:
-                    # Possible motion (IMU vibration or high GPS speed): require brief confirmation
-                    # so a single desk bump or noisy weak fix does not scribble spikes
+                    # IMU detected vibration/motion: require brief confirmation so desk bumps don't scribble spikes
                     if status == "weak" and not imu_moving:
                         lat, lon = anchor["lat"], anchor["lon"]
-                    elif step_m < 12:
-                        # Sub-12m jitter stays on the anchor
+                    elif step_m < 15:
                         lat, lon = anchor["lat"], anchor["lon"]
                     else:
                         cand = pending_move.get(device)
@@ -172,7 +196,8 @@ def build_signal_track(rows):
                             else:
                                 lat, lon = anchor["lat"], anchor["lon"]
                         else:
-                            pending_move[device] = dict(lat=lat, lon=lon, count=1)
+                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
+                                                        first_t=sampled_at, count=1)
                             lat, lon = anchor["lat"], anchor["lon"]
 
         # Collapse identical consecutive coordinates with same status

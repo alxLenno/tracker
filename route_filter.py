@@ -41,8 +41,10 @@ def filter_route(points):
         if previous:
             elapsed = (datetime.fromisoformat(point['received_at']) -
                        datetime.fromisoformat(previous['received_at'])).total_seconds()
+            since_last = (datetime.fromisoformat(point['received_at']) -
+                          datetime.fromisoformat(previous.get('last_observed_at', previous['received_at']))).total_seconds()
             distance = distance_m(previous, point)
-            if quiet_fix(previous) and 0 <= elapsed <= 1800 and distance <= 300:
+            if quiet_fix(previous) and 0 <= since_last <= 1800 and distance <= 300:
                 if quiet_fix(point):
                     previous['last_observed_at'] = point['received_at']
                     previous['stationary_held'] = True
@@ -56,16 +58,25 @@ def filter_route(points):
                 if not (moving_imu or moving_gps):
                     releases.pop(device, None)
                     continue
-                candidate, count, kind = releases.get(device, (None, 0, None))
+                candidate, first_cand, count, kind = releases.get(device, (None, None, 0, None))
                 evidence = 'imu' if moving_imu else 'gps'
                 separation = ((datetime.fromisoformat(point['received_at']) -
                                datetime.fromisoformat(candidate['received_at'])).total_seconds()
                               if candidate else -1)
                 if kind != evidence or not 0 < separation <= 90:
                     count = 0
-                releases[device] = (point, count + 1, evidence)
-                if count + 1 < (2 if moving_imu else 3):
-                    continue
+                    first_cand = point
+                releases[device] = (point, first_cand, count + 1, evidence)
+                if moving_imu:
+                    if count + 1 < 2:
+                        continue
+                else:
+                    # Without IMU vibration, require sustained travel (>=15 s and >=100 m)
+                    # so brief 1 Hz indoor GPS Kalman glides do not release the stationary lock.
+                    span = (datetime.fromisoformat(point['received_at']) -
+                            datetime.fromisoformat(first_cand['received_at'])).total_seconds()
+                    if count + 1 < 3 or span < 15 or distance < 100 or distance_m(first_cand, point) < 50:
+                        continue
                 point['route_break'] = True
             elif elapsed > 300 or elapsed < 0:
                 point['route_break'] = True

@@ -208,9 +208,16 @@ for(const name of views){
 const publicDemo={{ public_demo | tojson }};
 let connected=publicDemo,key='',points=[],weakPoints=[],signalTrack=[],devices=[],motion=[],busy=false,first=true,generation=0;
 const markers=new Map(), trails=new Map();
-let lastSync=0,routePlayback=null;
+let lastSync=0,routePlayback=null,lastPanned='';
 const SIGNAL_COLORS={good:'#20a878',weak:'#f59e0b',no_fix:'#ef4444',unknown:'#64748b'};
-function fit(){if(routePlayback?.active){routePlayback.fit();return;}if(layers.getLayers().length)map.fitBounds(layers.getBounds(),{padding:[40,40],maxZoom:16});}
+function fit(){
+ if($('map-panel').hidden)selectView('map');
+ if(routePlayback?.active){routePlayback.fit();return;}
+ if(layers.getLayers().length){
+  const b=layers.getBounds();
+  if(b.isValid())map.fitBounds(b,{padding:[40,40],maxZoom:16});
+ }
+}
 function deviceState(device){
  if(!device)return 'unknown';
  const seen=Date.parse(device.last_seen);
@@ -399,26 +406,19 @@ function draw(){
  if(!p)return;
  let trailGroup=trails.get(id);
  if(trailGroup)trailGroup.clearLayers();
- else{trailGroup=L.layerGroup().addTo(layers);trails.set(id,trailGroup);}
+ else{trailGroup=L.featureGroup().addTo(layers);trails.set(id,trailGroup);}
  if(sigItems.length){
-  const {segs,dropouts}=buildSignalSegments(sigItems,priorCoord);
+  const {segs}=buildSignalSegments(sigItems,priorCoord);
   for(const seg of segs){
    const c=SIGNAL_COLORS[seg.status]||SIGNAL_COLORS.unknown;
    if(seg.coords.length<2)continue;
-   const span=seg.coords.some(pt=>Math.hypot(pt[0]-seg.coords[0][0],pt[1]-seg.coords[0][1])>=0.0001);
+   const span=seg.coords.some(pt=>Math.hypot(pt[0]-seg.coords[0][0],pt[1]-seg.coords[0][1])>=0.0002);
    if(!span)continue;
    const line=L.polyline(seg.coords,{color:c,weight:seg.status==='no_fix'?3.5:4,opacity:seg.status==='no_fix'?.9:.82,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trailGroup);
    if(seg.status==='no_fix'){
     const a=seg.coords[0],b=seg.coords[seg.coords.length-1];
     line.bindTooltip('No GPS fix: '+a[0].toFixed(5)+', '+a[1].toFixed(5)+' → '+b[0].toFixed(5)+', '+b[1].toFixed(5)+' ('+seg.count+' samples)');
    }
-  }
-  const plottedDrops=[];
-  for(const d of dropouts){
-   if(plottedDrops.some(o=>Math.abs(o.lat-d.lat)<0.00015&&Math.abs(o.lon-d.lon)<0.00015))continue;
-   plottedDrops.push(d);
-   const tip=d.endLat!=null?'No GPS fix started here → recovered at '+d.endLat.toFixed(5)+', '+d.endLon.toFixed(5)+' ('+d.count+' samples)':'No GPS fix ongoing from last known location ('+d.count+' samples)';
-   L.circleMarker([d.lat,d.lon],{radius:5,color:'#fff',weight:1.5,fillColor:'#ef4444',fillOpacity:.95}).bindTooltip(tip).addTo(trailGroup);
   }
  }else if(history.length){
   const coordinates=[];
@@ -433,7 +433,11 @@ function draw(){
  else {marker.setLatLng([p.latitude,p.longitude]);if(marker._trackerState!==state){marker.setIcon(markerIcon(state));marker._trackerState=state;}marker.setPopupContent(trackerCard(id,p,device,state));marker.setTooltipContent(id+' · '+tipLabel);}
  if(!latest||p.id>latest.id)latest=p;
  });
- if(first&&(visiblePoints.length||visibleWeak.length||visibleSig.length||devices.some(d=>d.last_known_position))){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
+ if(first&&(visiblePoints.length||visibleWeak.length||visibleSig.length||devices.some(d=>d.last_known_position))){fit();first=false;}
+ else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen())){
+  const panKey=latest.device_id+':'+latest.latitude.toFixed(6)+','+latest.longitude.toFixed(6);
+  if(panKey!==lastPanned){lastPanned=panKey;map.panTo([latest.latitude,latest.longitude]);}
+ }
 }
 let intervalDirty=false,lastIntervalDevice=null;
 function syncIntervalUi(){
