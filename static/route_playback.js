@@ -13,9 +13,9 @@ window.RouteTimeline = {
     }
     return result;
   },
-  signalSegments(track, cursor) {
+  signalSegments(track, cursor, priorCoord=null) {
     const segs=[], dropouts=[];
-    let prev=null, cur=null, pendingDropout=null, lastStatus=null, lastTime=null;
+    let prev=priorCoord?{lat:priorCoord[0],lon:priorCoord[1]}:null, cur=null, pendingDropout=null, lastStatus=null, lastTime=null, usedPrior=false;
     for(const item of track||[]){
       const t=Date.parse(item.t);
       if(!Number.isFinite(t)||t>cursor)break;
@@ -33,15 +33,17 @@ window.RouteTimeline = {
           dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count});
         }
         pendingDropout=null;
+        usedPrior=true;
       }
       if(!cur||cur.status!==item.status){
         const coords=[];
-        if(prev&&(!segs.length||segs[segs.length-1].status!=='no_fix'))coords.push([prev.lat,prev.lon]);
+        if(prev&&usedPrior&&(!segs.length||segs[segs.length-1].status!=='no_fix'))coords.push([prev.lat,prev.lon]);
         coords.push(c);
         cur={status:item.status,coords};
         segs.push(cur);
       }else cur.coords.push(c);
       prev=item;
+      usedPrior=true;
     }
     if(pendingDropout&&pendingDropout.entry){
       dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count});
@@ -92,7 +94,8 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
     if(track){
       const key=track.findIndex(item=>Date.parse(item.t)>cursor);
       const index=key===-1?track.length-1:key-1;
-      const state=window.RouteTimeline.signalSegments(track,cursor);
+      const prior=data.prior_position?[data.prior_position.latitude,data.prior_position.longitude]:null;
+      const state=window.RouteTimeline.signalSegments(track,cursor,prior);
       if(force||index!==lastIndex){
         if(trail)trail.clearLayers();else trail=L.layerGroup().addTo(group);
         for(const seg of state.segs){

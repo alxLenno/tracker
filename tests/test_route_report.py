@@ -129,6 +129,38 @@ class RouteReportTests(unittest.TestCase):
         self.assertIn("signal_track", hist)
         self.assertEqual([item["status"] for item in hist["signal_track"]], ["good", "good", "weak", "weak", "no_fix", "good"])
 
+    def test_no_fix_retains_last_known_position_and_prior_coord_bridge(self):
+        # Prior fix before report window, then no_fix inside window, then recovery at new location
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T09:00:00+00:00",
+                        gps=dict(fix=True, latitude=-1.29000, longitude=36.82000, satellites=6, hdop=1.5)))
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T10:05:00+00:00", gps=dict(fix=False)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        dev = pos["devices"][0]
+        self.assertTrue(dev["online"])
+        self.assertEqual(dev["gps_signal"]["status"], "no_fix")
+        self.assertIsNotNone(dev["last_known_position"])
+        self.assertAlmostEqual(dev["last_known_position"]["latitude"], -1.29000, places=5)
+
+        # Now recover at a new location and query report starting at 10:00 (after the 09:00 prior fix)
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T10:06:00+00:00",
+                        gps=dict(fix=True, latitude=-1.29500, longitude=36.82500, satellites=7, hdop=1.4)))
+        rep = self.client.get(
+            "/api/route-report?device_id=tracker-001&format=json&start=2026-12-09T10:00:00Z&end=2026-12-09T10:10:00Z",
+            headers=self.headers,
+        ).get_json()
+        no_fix_segs = [s for s in rep["track_segments"] if s["status"] == "no_fix"]
+        self.assertEqual(len(no_fix_segs), 1)
+        self.assertEqual(no_fix_segs[0]["coords"], [[-1.29, 36.82], [-1.295, 36.825]])
+
+    def test_signal_track_suppresses_impossible_multipath_teleport(self):
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T10:00:00+00:00",
+                        gps=dict(fix=True, latitude=-1.29000, longitude=36.82000, satellites=6, hdop=1.5)))
+        # Impossible 300 m jump in 1 second (>1000 km/h)
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T10:00:01+00:00",
+                        gps=dict(fix=True, latitude=-1.29270, longitude=36.82000, satellites=4, hdop=4.0)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        self.assertEqual(len(pos["signal_track"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

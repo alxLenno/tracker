@@ -61,6 +61,7 @@ def build_signal_track(rows):
     """Build a compact chronological track of GPS signal states (good/weak/no_fix/unknown) per device."""
     track = []
     last_by_dev = {}
+    last_coord_by_dev = {}
     for row_id, received_at, raw in rows:
         try:
             payload = json.loads(raw)
@@ -93,26 +94,49 @@ def build_signal_track(rows):
 
         if lat is None or lon is None:
             continue
+
+        # Suppress impossible multipath teleports (>100 m at >200 km/h) and stationary indoor weak-GPS jitter
+        prev_c = last_coord_by_dev.get(device)
+        if prev_c is not None:
+            t_prev = _parse_ts(prev_c["end_t"])
+            t_cur = _parse_ts(sampled_at)
+            dt = (t_cur - t_prev).total_seconds() if (t_prev and t_cur) else 0.0
+            step_m = distance_m({"latitude": prev_c["lat"], "longitude": prev_c["lon"]},
+                                {"latitude": lat, "longitude": lon})
+            if step_m > 100 and (dt <= 0 or step_m / dt > 200 / 3.6):
+                # Implausible jump: drop the wild coordinate spike
+                continue
+            imu = payload.get("imu") if isinstance(payload.get("imu"), dict) else {}
+            rms = imu.get("rms_movement")
+            spd = point.get("speed")
+            stationary = (type(rms) in (int, float) and math.isfinite(rms) and 0 <= rms <= 0.015
+                          and (spd is None or (type(spd) in (int, float) and math.isfinite(spd) and spd <= 4)))
+            if stationary and status == "weak" and 0 <= dt <= 600 and step_m < 250:
+                # Hold stationary anchor coordinate so weak-signal drift does not scribble spiderwebs
+                lat, lon = prev_c["lat"], prev_c["lon"]
+
         # Collapse stationary identical consecutive fixes with same status to keep payloads compact
         if (prev is not None and prev["status"] == status and prev["lat"] is not None
                 and abs(prev["lat"] - lat) < 1e-6 and abs(prev["lon"] - lon) < 1e-6):
             prev["end_t"] = sampled_at
             prev["count"] += 1
+            last_coord_by_dev[device] = prev
             continue
         item = dict(id=row_id, device_id=device, t=sampled_at, end_t=sampled_at,
                     status=status, lat=round(lat, 6), lon=round(lon, 6), count=1, reason=reason)
         track.append(item)
         last_by_dev[device] = item
+        last_coord_by_dev[device] = item
 
     track.sort(key=lambda item: (item["t"], item["id"]))
     return track
 
 
-def build_route_report(rows, device_id, start_iso, end_iso, truncated=False, title=None):
+def build_route_report(rows, device_id, start_iso, end_iso, truncated=False, title=None, prior_coord=None):
     """Build structured report data from raw (id, received_at, payload_json) SQLite rows."""
     samples = []
     counts = {"good": 0, "weak": 0, "no_fix": 0, "unknown": 0}
-    last_known = None
+    last_known = prior_coord
 
     for row_id, received_at, raw in rows:
         try:
@@ -226,7 +250,7 @@ def build_route_report(rows, device_id, start_iso, end_iso, truncated=False, tit
             entry_coord = (
                 (s["latitude"], s["longitude"])
                 if has_coord
-                else ((prev_valid["latitude"], prev_valid["longitude"]) if prev_valid else None)
+                else ((prev_valid["latitude"], prev_valid["longitude"]) if prev_valid else prior_coord)
             )
             cur_zone = dict(
                 index=len(zones) + 1,

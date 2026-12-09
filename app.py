@@ -77,6 +77,34 @@ def create_app(config=None):
         interval = json.loads(raw).get("report_interval_s", 0) if raw else 0
         return 90 + min(10800, max(0, interval)) if type(interval) is int else 90
 
+    def find_last_known_fix(db, device, before_iso=None):
+        if before_iso:
+            cand = db.execute("""SELECT id, received_at, payload FROM readings
+                WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                  AND julianday(CASE WHEN json_valid(payload) THEN
+                      COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END) < julianday(?)
+                  AND (json_extract(payload,'$.gps.fix') = 1 OR json_extract(payload,'$.latitude') IS NOT NULL)
+                ORDER BY julianday(CASE WHEN json_valid(payload) THEN
+                      COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END) DESC, id DESC
+                LIMIT 20""", (device, before_iso)).fetchall()
+        else:
+            cand = db.execute("""SELECT id, received_at, payload FROM readings
+                WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                  AND (json_extract(payload,'$.gps.fix') = 1 OR json_extract(payload,'$.latitude') IS NOT NULL)
+                ORDER BY id DESC LIMIT 20""", (device,)).fetchall()
+        for row_id, received_at, raw in cand:
+            try:
+                payload = json.loads(raw)
+            except ValueError:
+                continue
+            pt = gps_point(row_id, received_at, payload)
+            if pt is not None:
+                sig, _ = gps_signal(payload, received_at)
+                return dict(id=pt["id"], latitude=pt["latitude"], longitude=pt["longitude"],
+                            received_at=pt["received_at"], status=sig.get("status", "unknown"),
+                            reason=sig.get("reason") or "")
+        return None
+
     @app.get("/api/positions")
     def positions():
         supplied = request.headers.get("X-API-Key", "")
@@ -111,23 +139,32 @@ def create_app(config=None):
         latest_accepted = {}
         for p in filtered_points:
             latest_accepted[p["device_id"]] = p
+        latest_known_by_dev = {}
+        for p in points:
+            latest_known_by_dev[p["device_id"]] = dict(
+                id=p["id"], latitude=p["latitude"], longitude=p["longitude"],
+                received_at=p["received_at"],
+            )
         now = datetime.now(timezone.utc)
         device_status, weak_positions = [], []
-        for device, seen, fix, uptime, raw in devices:
-            telemetry = json.loads(raw) if raw else {}
-            signal, approximate = gps_signal(telemetry, seen)
-            if approximate is None:
-                latest_fix = gps_point(-1, seen, telemetry)
-                accepted = latest_accepted.get(device)
-                if latest_fix is not None and (accepted is None or distance_m(accepted, latest_fix) > 100):
-                    approximate = dict(latest_fix, weak_signal=True,
-                                       signal_reason=signal.get("reason") or "Pending route confirmation")
-            device_status.append(dict(device_id=device, last_seen=seen, gps_fix=bool(fix),
-                                      uptime_ms=uptime, telemetry=telemetry, gps_signal=signal,
-                                      transmit_interval_ms=int(configs[device]) if device in configs else 60000,
-                                      online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
-            if approximate is not None:
-                weak_positions.append(approximate)
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            for device, seen, fix, uptime, raw in devices:
+                telemetry = json.loads(raw) if raw else {}
+                signal, approximate = gps_signal(telemetry, seen)
+                if approximate is None:
+                    latest_fix = gps_point(-1, seen, telemetry)
+                    accepted = latest_accepted.get(device)
+                    if latest_fix is not None and (accepted is None or distance_m(accepted, latest_fix) > 100):
+                        approximate = dict(latest_fix, weak_signal=True,
+                                           signal_reason=signal.get("reason") or "Pending route confirmation")
+                last_known = latest_known_by_dev.get(device) or find_last_known_fix(db, device)
+                device_status.append(dict(device_id=device, last_seen=seen, gps_fix=bool(fix),
+                                          uptime_ms=uptime, telemetry=telemetry, gps_signal=signal,
+                                          last_known_position=last_known,
+                                          transmit_interval_ms=int(configs[device]) if device in configs else 60000,
+                                          online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
+                if approximate is not None:
+                    weak_positions.append(approximate)
         signal_track = build_signal_track(list(reversed(rows)))
         response = jsonify(points=filtered_points, motion=motion, devices=device_status,
                            weak_positions=weak_positions, signal_track=signal_track)
@@ -264,6 +301,7 @@ def create_app(config=None):
                 LIMIT 50001""", (device, start, end)).fetchall()
             latest = db.execute("""SELECT d.last_seen,t.payload FROM devices d
                 LEFT JOIN device_telemetry t ON d.device_id=t.device_id WHERE d.device_id=?""", (device,)).fetchone()
+            prior_pos = find_last_known_fix(db, device, before_iso=start)
         truncated = len(rows) > 50000
         points = []
         for row_id, received_at, raw in rows[:50000]:
@@ -272,7 +310,7 @@ def create_app(config=None):
                 points.append(point)
         signal_track = build_signal_track(rows[:50000])
         result = jsonify(device_id=device, start=start, end=end, points=filter_route(points),
-                         signal_track=signal_track,
+                         signal_track=signal_track, prior_position=prior_pos,
                          truncated=truncated, sample_count=min(len(rows), 50000),
                          latest_sample_at=sample_time(json.loads(latest[1]),latest[0]) if latest and latest[1] else None,
                          last_contact_at=latest[0] if latest else None)
@@ -322,6 +360,7 @@ def create_app(config=None):
             start_iso = now_utc.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
             end_iso = now_utc.isoformat()
 
+        prior_pos = None
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
             if start_iso and end_iso:
                 rows = db.execute("""SELECT id, received_at, payload FROM readings
@@ -332,6 +371,7 @@ def create_app(config=None):
                     ORDER BY julianday(CASE WHEN json_valid(payload) THEN
                         COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END), id
                     LIMIT 50001""", (device, start_iso, end_iso)).fetchall()
+                prior_pos = find_last_known_fix(db, device, before_iso=start_iso)
             else:
                 rows = db.execute("""SELECT id, received_at, payload FROM readings
                     WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
@@ -341,7 +381,8 @@ def create_app(config=None):
 
         truncated = len(rows) > 50000
         title = request.args.get("title", "").strip()[:120] or None
-        report = build_route_report(rows[:50000], device, start_iso, end_iso, truncated=truncated, title=title)
+        prior_coord = (prior_pos["latitude"], prior_pos["longitude"]) if prior_pos else None
+        report = build_route_report(rows[:50000], device, start_iso, end_iso, truncated=truncated, title=title, prior_coord=prior_coord)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
         summary_hdr = (
             f"{report['summary']['total_samples']} readings "

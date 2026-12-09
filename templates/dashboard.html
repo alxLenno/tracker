@@ -26,7 +26,7 @@
 .views{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.view-tabs{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}.view-tabs button{width:auto;margin:0;min-width:100px;background:transparent;color:var(--muted);border:1px solid var(--line)}.view-tabs button[aria-selected=true]{background:var(--accent);color:#1d2b16;border-color:var(--accent)}#map-panel{flex:1;min-height:0}#motion-panel{flex:1;overflow:auto;padding:28px}#motion-panel[hidden],#map-panel[hidden]{display:none}#motion{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px}.motion-scene{height:220px}.motion-model{width:70px;height:112px;font-size:32px}.motion-device svg{max-height:180px}.motion-device h3{font-size:18px}@media(max-width:760px){.views{order:1;min-height:460px}#motion-panel{padding:20px}#map-panel #map{min-height:0}.layout{grid-template-rows:65dvh auto}}
 .route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
 .tracker-dot.weak{background:#d58b17;box-shadow:0 0 0 6px #d58b1733,0 3px 12px #17322855}.tracker-dot.weak-offline{background:#718096;box-shadow:0 0 0 6px #d58b1733}.badge.weak,.badge.weak-offline{background:#a96d171f;color:#a96d17}
-.tracker-dot.no-fix{background:#ef4444;box-shadow:0 0 0 6px #ef444438,0 3px 12px #17322855}.tracker-dot.no-fix:before{content:'';position:absolute;inset:-9px;border:2px solid #ef4444;border-radius:50%;opacity:.35}.tracker-dot.no-fix-offline{background:#718096;box-shadow:0 0 0 6px #ef444438}.badge.no-fix,.badge.no-fix-offline{background:#ef444422;color:#b91c1c}
+.tracker-dot.no-fix{background:#ef4444;box-shadow:0 0 0 6px #ef444438,0 3px 12px #17322855}.tracker-dot.no-fix:before{content:'';position:absolute;inset:-9px;border:2px solid #ef4444;border-radius:50%;opacity:.45}.tracker-dot.no-fix-offline{background:#718096;box-shadow:0 0 0 6px #ef444438}.badge.no-fix,.badge.no-fix-offline{background:#ef444422;color:#b91c1c}.badge-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:16px}.tracker-card .badge-row .badge{margin-bottom:0}
 .option-indicator.weak{background:#d58b17}.option-indicator.no-fix{background:#ef4444}
 .legend-line{display:inline-block;width:16px;height:3px;border-radius:2px;vertical-align:middle;margin-right:6px}.legend-dash{display:inline-block;width:16px;height:0;border-top:3px dashed #ef4444;vertical-align:middle;margin-right:6px}
 #live-panel{flex:1;overflow:auto;padding:24px 28px}#live-panel[hidden]{display:none}
@@ -218,6 +218,10 @@ function deviceState(device){
  const windowMs=(90+(Number.isInteger(interval)?Math.max(0,Math.min(10800,interval)):0))*1000;
  return Number.isFinite(seen)&&Date.now()-seen<windowMs?'online':'offline';
 }
+function gpsStatusShort(device,point){
+ const sig=device?.gps_signal?.status||(point?.weak_signal?'weak':'unknown');
+ return sig==='good'?'Strong GPS fix':sig==='weak'?'Weak GPS fix':sig==='no_fix'?'No GPS fix':'GPS quality unknown';
+}
 function signalMarkerState(device,point){
  const online=deviceState(device)==='online';
  const sig=device?.gps_signal?.status||(point?.weak_signal?'weak':'unknown');
@@ -226,9 +230,9 @@ function signalMarkerState(device,point){
  if(sig==='good')return online?'online':'offline';
  return online?'unknown':'offline';
 }
-function buildSignalSegments(items){
+function buildSignalSegments(items,priorCoord=null){
  const segs=[], dropouts=[];
- let prev=null, cur=null, pendingDropout=null;
+ let prev=priorCoord?{lat:priorCoord[0],lon:priorCoord[1]}:null, cur=null, pendingDropout=null, usedPrior=false;
  for(const item of items){
   if(item.status==='no_fix'){
    if(pendingDropout){pendingDropout.end_t=item.end_t||item.t;pendingDropout.count+=(item.count||1);}
@@ -241,15 +245,16 @@ function buildSignalSegments(items){
   if(pendingDropout){
    if(pendingDropout.entry){
     segs.push({status:'no_fix',coords:[pendingDropout.entry,c],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
-    dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+    dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],endLat:c[0],endLon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
    }else{
-    dropouts.push({lat:c[0],lon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+    dropouts.push({lat:c[0],lon:c[1],endLat:c[0],endLon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
    }
    pendingDropout=null;
+   usedPrior=true;
   }
   if(!cur||cur.status!==item.status){
    const coords=[];
-   if(prev&&(!segs.length||segs[segs.length-1].status!=='no_fix'))coords.push([prev.lat,prev.lon]);
+   if(prev&&usedPrior&&(!segs.length||segs[segs.length-1].status!=='no_fix'))coords.push([prev.lat,prev.lon]);
    coords.push(c);
    cur={status:item.status,coords,count:item.count||1,start_t:item.t,end_t:item.end_t||item.t,reason:item.reason||''};
    segs.push(cur);
@@ -257,9 +262,10 @@ function buildSignalSegments(items){
    cur.coords.push(c);cur.count+=(item.count||1);cur.end_t=item.end_t||item.t;
   }
   prev=item;
+  usedPrior=true;
  }
  if(pendingDropout&&pendingDropout.entry){
-  dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+  dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],endLat:null,endLon:null,count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
  }
  return {segs,dropouts};
 }
@@ -286,7 +292,7 @@ function drawTelemetry(){
  host.replaceChildren();const selected=$('device').value;
  for(const device of devices){if(selected&&device.device_id!==selected)continue;
   const details=document.createElement('details');details.className='telemetry-device';details.dataset.device=device.device_id;details.open=devices.length===1||expanded.has(device.device_id)||selected===device.device_id;
-  const title=document.createElement('summary');title.textContent=device.device_id+' · '+deviceState(device);details.append(title);
+  const title=document.createElement('summary');title.textContent=device.device_id+' · '+(deviceState(device)==='online'?'Online':'Offline')+' · '+gpsStatusShort(device,null);details.append(title);
   const seen=document.createElement('p');seen.className='telemetry-empty';seen.textContent='Latest message: '+new Date(device.last_seen).toLocaleString();details.append(seen);const signal=document.createElement('p');signal.className='telemetry-empty';signal.textContent=(device.gps_signal?.label||'GPS quality unknown')+' · Satellites: '+gpsNumber(device.gps_signal?.satellites)+' · HDOP: '+gpsNumber(device.gps_signal?.hdop);details.append(signal,telemetryFields(device.telemetry,['device_id']));host.append(details);
  }
  if(!host.childElementCount){const empty=document.createElement('p');empty.className='telemetry-empty';empty.textContent=connected?'Waiting for device telemetry.':'Connect to see all reported fields.';host.append(empty);}
@@ -305,14 +311,19 @@ new ResizeObserver(resizeCards).observe($('map'));
 function trackerCard(id,point,device,state){
  const card=document.createElement('section');card.className='tracker-card';
  const title=document.createElement('h3');title.textContent=id;card.append(title);
- const badge=document.createElement('span');badge.className='badge '+state;badge.textContent=state==='no-fix'?'No GPS fix · last known position':state==='no-fix-offline'?'No GPS fix · report overdue':state.startsWith('weak')?'Weak GPS fix · approximate'+(state==='weak-offline'?' · report overdue':''):state==='online'?'Strong GPS fix · reporting on schedule':state==='offline'?'Report overdue · last known position':'GPS quality unknown';card.append(badge);
+ const connState=deviceState(device);
+ const sig=device?.gps_signal?.status||(point?.weak_signal?'weak':'unknown');
+ const badgeRow=document.createElement('div');badgeRow.className='badge-row';
+ const connBadge=document.createElement('span');connBadge.className='badge '+(connState==='online'?'online':'offline');connBadge.textContent=connState==='online'?'Tracker online':'Tracker offline';
+ const gpsBadge=document.createElement('span');gpsBadge.className='badge '+(sig==='good'?'online':sig==='weak'?'weak':sig==='no_fix'?'no-fix':'unknown');gpsBadge.textContent=gpsStatusShort(device,point);
+ badgeRow.append(connBadge,gpsBadge);card.append(badgeRow);
  const details=document.createElement('dl');
- const values=[['GPS',device?.gps_signal?.label||(device?(device.gps_fix?'Fix available':'Waiting for fix'):'Unknown')],['Satellites (latest)',gpsNumber(device?.gps_signal?.satellites)],['HDOP (latest)',gpsNumber(device?.gps_signal?.hdop)],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Position sampled',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
+ const values=[['Connection',connState==='online'?'Online · reporting':'Offline · overdue'],['GPS fix',device?.gps_signal?.label||(device?(device.gps_fix?'Fix available':'No valid GPS fix'):'Unknown')],['Satellites (latest)',gpsNumber(device?.gps_signal?.satellites)],['HDOP (latest)',gpsNumber(device?.gps_signal?.hdop)],['Last seen',device?new Date(device.last_seen).toLocaleString():'Unknown'],['Last known position',new Date(point.received_at).toLocaleString()],['Latitude',point.latitude.toFixed(6)],['Longitude',point.longitude.toFixed(6)],['Last speed',point.speed!=null?point.speed+' km/h':'Not reported']];
  if(point.battery!=null)values.push(['Battery',point.battery+'%']);
  if(device?.uptime_ms!=null)values.push(['Uptime',Math.floor(device.uptime_ms/60000)+' min']);
  for(const [label,value] of values){const dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;details.append(dt,dd);}card.append(details);
  const heading=document.createElement('h4');heading.textContent='Additional telemetry · latest message';card.append(heading,telemetryFields(device?.telemetry,['device_id','latitude','longitude','speed','battery','gps_fix','uptime_ms']));
- const hint=document.createElement('p');hint.className='hint';hint.textContent=state.startsWith('no-fix')?'No valid GPS fix in the latest message; red marker shows last known location.':point.weak_signal?'Low-confidence GPS position: '+(point.signal_reason||'weak signal')+'. Amber track segments show weak-fix areas.':state==='online'?'Green indicates a strong GPS fix (≥ 4 satellites, HDOP ≤ 5) reporting on schedule.':'This marker stays at the last received GPS position.';card.append(hint);return card;
+ const hint=document.createElement('p');hint.className='hint';hint.textContent=sig==='no_fix'?(connState==='online'?'Tracker is online and reporting, but currently has no GPS fix. Pinned at last known location; dashed red track bridges to the next fix.':'Tracker is offline and last reported no GPS fix. Pinned at last known location.'):point.weak_signal?'Low-confidence GPS position: '+(point.signal_reason||'weak signal')+'. Amber track segments show weak-fix areas.':sig==='good'&&connState==='online'?'Green indicates a strong GPS fix (≥ 4 satellites, HDOP ≤ 5) while online.':'This marker stays at the last known GPS location.';card.append(hint);return card;
 }
 const legend=L.control({position:'bottomright'});legend.onAdd=()=>{const box=L.DomUtil.create('div','map-legend');box.innerHTML='<span><i class="legend-dot" style="background:#20a878"></i><i class="legend-line" style="background:#20a878"></i>Strong GPS fix</span><span><i class="legend-dot" style="background:#f59e0b"></i><i class="legend-line" style="background:#f59e0b"></i>Weak GPS fix</span><span><i class="legend-dot" style="background:#ef4444"></i><i class="legend-dash"></i>No GPS fix</span><span><i class="legend-dot" style="background:#718096"></i>Overdue · last known</span>';return box;};legend.addTo(map);
 let pickerItems=[{value:'',label:'All devices'}],pickerActive=0,pickerSearch='',pickerTypedAt=0;
@@ -371,45 +382,58 @@ function draw(){
  const weakVisible=visibleWeak.filter(p=>!$('device').value||p.device_id===$('device').value);
  $('map-notice').textContent=hasNoFix?'No GPS fix · red marker shows last known location; dashed red track marks dropout zones.':weakVisible.length?'Weak GPS signal · amber track and markers show weak-fix areas; green is strong fix only.':visiblePoints.length||visibleSig.length?'Tracking '+ids.filter(id=>!$('device').value||id===$('device').value).length+' device(s) · green = strong fix, amber = weak fix, red = no fix.':connected?'No GPS positions in this period. Try a wider history range.':'No tracker position yet. Connect with your API key to see received GPS locations.';
  const visible=new Set(ids.filter(id=>!$('device').value||id===$('device').value));
- for(const [id,marker] of markers)if(!visible.has(id)||(!groups.has(id)&&!weakGroups.has(id)&&!sigGroups.has(id))){layers.removeLayer(marker);markers.delete(id);}
+ for(const [id,marker] of markers){const dev=devices.find(d=>d.device_id===id);if(!visible.has(id)||(!groups.has(id)&&!weakGroups.has(id)&&!sigGroups.has(id)&&!dev?.last_known_position)){layers.removeLayer(marker);markers.delete(id);}}
  for(const [id,trail] of trails)if(!visible.has(id)||(!groups.has(id)&&!sigGroups.has(id))){layers.removeLayer(trail);trails.delete(id);}
  let latest=null;
  ids.forEach((id)=>{if($('device').value&&id!==$('device').value)return;
+ const device=devices.find(d=>d.device_id===id);
  const history=groups.get(id)||[],weak=weakGroups.get(id),normal=history[history.length-1];
  const sigItems=sigGroups.get(id)||[];
+ const priorSig=[...signalTrack].reverse().find(s=>s.device_id===id&&s.lat!=null&&s.lon!=null&&Date.parse(s.end_t||s.t)<cutoff);
+ const priorCoord=priorSig?[priorSig.lat,priorSig.lon]:(device?.last_known_position?[device.last_known_position.latitude,device.last_known_position.longitude]:null);
  const lastSigCoord=[...sigItems].reverse().find(s=>s.lat!=null&&s.lon!=null);
- const fallbackSig=lastSigCoord?{id:lastSigCoord.id,device_id:id,received_at:lastSigCoord.end_t||lastSigCoord.t,latitude:lastSigCoord.lat,longitude:lastSigCoord.lon,weak_signal:lastSigCoord.status==='weak',signal_reason:lastSigCoord.reason}:null;
+ const fallbackSig=lastSigCoord?{id:lastSigCoord.id,device_id:id,received_at:lastSigCoord.end_t||lastSigCoord.t,latitude:lastSigCoord.lat,longitude:lastSigCoord.lon,weak_signal:lastSigCoord.status==='weak',signal_reason:lastSigCoord.reason}
+  :(device?.last_known_position?{id:device.last_known_position.id||-1,device_id:id,received_at:device.last_known_position.received_at,latitude:device.last_known_position.latitude,longitude:device.last_known_position.longitude,weak_signal:false,signal_reason:''}:null);
  const p=weak&&(!normal||Date.parse(weak.received_at)>=Date.parse(normal.last_observed_at||normal.received_at))?weak:(normal||fallbackSig);
  if(!p)return;
  let trailGroup=trails.get(id);
  if(trailGroup)trailGroup.clearLayers();
  else{trailGroup=L.layerGroup().addTo(layers);trails.set(id,trailGroup);}
  if(sigItems.length){
-  const {segs,dropouts}=buildSignalSegments(sigItems);
+  const {segs,dropouts}=buildSignalSegments(sigItems,priorCoord);
   for(const seg of segs){
    const c=SIGNAL_COLORS[seg.status]||SIGNAL_COLORS.unknown;
    if(seg.coords.length===1){
     L.circleMarker(seg.coords[0],{radius:4,color:c,weight:1.5,fillColor:c,fillOpacity:.85}).addTo(trailGroup);
    }else{
-    L.polyline(seg.coords,{color:c,weight:seg.status==='no_fix'?3.5:4,opacity:seg.status==='no_fix'?.9:.82,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trailGroup);
+    const line=L.polyline(seg.coords,{color:c,weight:seg.status==='no_fix'?3.5:4,opacity:seg.status==='no_fix'?.9:.82,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trailGroup);
+    if(seg.status==='no_fix'){
+     const a=seg.coords[0],b=seg.coords[seg.coords.length-1];
+     line.bindTooltip('No GPS fix: '+a[0].toFixed(5)+', '+a[1].toFixed(5)+' → '+b[0].toFixed(5)+', '+b[1].toFixed(5)+' ('+seg.count+' samples)');
+    }
    }
   }
+  const plottedDrops=[];
   for(const d of dropouts){
-   L.circleMarker([d.lat,d.lon],{radius:5,color:'#fff',weight:1.5,fillColor:'#ef4444',fillOpacity:.95}).bindTooltip('No GPS fix · '+d.count+' sample(s)').addTo(trailGroup);
+   if(plottedDrops.some(o=>Math.abs(o.lat-d.lat)<0.00015&&Math.abs(o.lon-d.lon)<0.00015))continue;
+   plottedDrops.push(d);
+   const tip=d.endLat!=null?'No GPS fix started here → recovered at '+d.endLat.toFixed(5)+', '+d.endLon.toFixed(5)+' ('+d.count+' samples)':'No GPS fix ongoing from last known location ('+d.count+' samples)';
+   L.circleMarker([d.lat,d.lon],{radius:5,color:'#fff',weight:1.5,fillColor:'#ef4444',fillOpacity:.95}).bindTooltip(tip).addTo(trailGroup);
   }
  }else if(history.length){
   const coordinates=[];
   for(const point of history){if(!coordinates.length||point.route_break)coordinates.push([]);coordinates[coordinates.length-1].push([point.latitude,point.longitude]);}
   L.polyline(coordinates,{color:SIGNAL_COLORS.good,weight:4,opacity:.8}).addTo(trailGroup);
  }
- const device=devices.find(d=>d.device_id===id),state=signalMarkerState(device,p);
- const tipLabel=state==='online'?'strong fix':state==='no-fix'?'no fix':state==='weak'?'weak fix':state;
+ const state=signalMarkerState(device,p);
+ const connText=deviceState(device)==='online'?'Online':'Offline';
+ const tipLabel=connText+' · '+gpsStatusShort(device,p);
  let marker=markers.get(id);
  if(!marker){marker=L.marker([p.latitude,p.longitude],{icon:markerIcon(state),title:id,alt:id+' tracker',keyboard:true}).addTo(layers);marker.bindPopup(trackerCard(id,p,device,state),popupOptions());marker.bindTooltip(id+' · '+tipLabel,{direction:'top',offset:[0,-12]});marker._trackerState=state;markers.set(id,marker);}
  else {marker.setLatLng([p.latitude,p.longitude]);if(marker._trackerState!==state){marker.setIcon(markerIcon(state));marker._trackerState=state;}marker.setPopupContent(trackerCard(id,p,device,state));marker.setTooltipContent(id+' · '+tipLabel);}
  if(!latest||p.id>latest.id)latest=p;
  });
- if(first&&(visiblePoints.length||visibleWeak.length||visibleSig.length)){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
+ if(first&&(visiblePoints.length||visibleWeak.length||visibleSig.length||devices.some(d=>d.last_known_position))){fit();first=false;}else if($('follow').checked&&$('device').value&&latest&&![...markers.values()].some(marker=>marker.isPopupOpen()))map.panTo([latest.latitude,latest.longitude]);
 }
 let intervalDirty=false,lastIntervalDevice=null;
 function syncIntervalUi(){
