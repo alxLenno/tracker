@@ -51,14 +51,15 @@ function createLiveStream(opts){
   if(i<nodes.length-1){
    const link=el('div','pipe-link');
    const track=el('span','pipe-track');
-   const stream=el('span','pipe-stream');
+   const orbs=[el('span','pipe-orb orb-1'),el('span','pipe-orb orb-2'),el('span','pipe-orb orb-3')];
    const pulse=el('span','pipe-pulse');
-   track.append(stream,pulse);
+   track.append(...orbs,pulse);
    const marker=el('span','pipe-marker','…');
    marker.setAttribute('role','status');
    marker.setAttribute('aria-label','Checking connection');
-   link.append(track,marker);
-   linkEls.push({link,stream,pulse,marker});
+   const rateTag=el('span','pipe-rate-tag','—');
+   link.append(track,marker,rateTag);
+   linkEls.push({link,orbs,pulse,marker,rateTag});
    pipe.append(link);
   }
  });
@@ -152,7 +153,7 @@ function createLiveStream(opts){
  function flowDurationForMs(ms){
   const clamped=Math.max(100,Math.min(60000,ms||60000));
   const norm=(Math.log10(clamped)-2)/(Math.log10(60000)-2);
-  return (0.16+Math.pow(Math.max(0,norm),1.35)*3.44).toFixed(2)+'s';
+  return (0.38+Math.pow(Math.max(0,norm),1.5)*6.62).toFixed(2)+'s';
  }
 
  function setLinkState(idx,state,reason){
@@ -222,7 +223,7 @@ function createLiveStream(opts){
   nodeEls.ui.sub.textContent=uiBroken?'Disconnected':(paused?'Paused':'Polling '+pollMs+' ms');
 
   // Scale flow animation speed to actual / configured transmission rate & gate downstream of breaks
-  const winMs=Math.max(10000,Math.min(60000,targetMs*5));
+  const winMs=Math.max(5000,Math.min(60000,targetMs*5));
   const recentSamples=arrivalTimes.filter(s=>now-s.t<=winMs);
   const actualPps=recentSamples.length/(winMs/1000);
   const actualBps=recentSamples.reduce((acc,s)=>acc+(s.bytes||0),0)/(winMs/1000);
@@ -233,13 +234,25 @@ function createLiveStream(opts){
    lastFlowDur=durStr;
    pipe.style.setProperty('--flow-dur',durStr);
   }
+  const density=effectiveMs<=1500?'density-3':effectiveMs<=6000?'density-2':'density-1';
+  pipe.classList.toggle('density-3',density==='density-3');
+  pipe.classList.toggle('density-2',density==='density-2');
+  pipe.classList.toggle('density-1',density==='density-1');
+
   const linkStates=[deviceState,brokerState,uiBroken?'broken':(hasPolled?'ok':'unknown')];
   let upstreamOk=true;
+  const liveCadence=actualPps>0?formatMs(1000/actualPps)+'/pkt':formatMs(targetMs)+' cfg';
+  const hopTags=[
+   deviceState==='broken'?'0 B/s':(!hasPolled?'…':(actualPps>0?formatRate(actualPps)+' · '+formatBytesPerSec(actualBps):formatRate(targetPps)+' cfg')),
+   brokerState==='broken'?'Broker down':(uiBroken?'?':(!hasPolled?'…':(upstreamOk&&!deviceBroken?liveCadence:'Idle'))),
+   uiBroken?'Offline':(!hasPolled?'…':(paused?'Paused':formatMs(pollMs)+' poll'))
+  ];
   linkEls.forEach((item,idx)=>{
    const okHere=linkStates[idx]==='ok';
    const flowing=upstreamOk&&okHere&&hasPolled&&!deviceBroken;
    item.link.classList.toggle('flowing',flowing);
    item.link.classList.toggle('paused',flowing&&paused);
+   item.rateTag.textContent=hopTags[idx];
    if(!okHere)upstreamOk=false;
   });
 
@@ -248,15 +261,15 @@ function createLiveStream(opts){
   const anyBroken=issues.length>0;
   speedTarget.textContent='Target: '+formatRate(targetPps)+' ('+formatMs(targetMs)+')';
   if(anyBroken){
-   speedActual.textContent='Flow halted · 0 B/s';
+   speedActual.textContent='Transmission halted · 0 pkt/s · 0 B/s';
    speedFill.style.width='0%';
    speedFill.className='pipe-speed-fill err';
   }else if(!hasPolled){
-   speedActual.textContent='Measuring flow…';
+   speedActual.textContent='Measuring transmission speed…';
    speedFill.style.width='0%';
    speedFill.className='pipe-speed-fill';
   }else{
-   speedActual.textContent='Live: '+formatRate(actualPps)+' · '+formatBytesPerSec(actualBps)+(paused?' (paused)':'');
+   speedActual.textContent='Speed: '+formatRate(actualPps)+' ('+liveCadence+') · '+formatBytesPerSec(actualBps)+(paused?' (paused)':'');
    speedFill.style.width=Math.max(actualPps>0?8:0,pacePct)+'%';
    speedFill.className='pipe-speed-fill '+(paceRatio>=0.7?'ok':paceRatio>=0.15?'warn':'err');
   }
