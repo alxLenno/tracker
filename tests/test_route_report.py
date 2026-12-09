@@ -161,6 +161,26 @@ class RouteReportTests(unittest.TestCase):
         pos = self.client.get("/api/positions", headers=self.headers).get_json()
         self.assertEqual(len(pos["signal_track"]), 1)
 
+    def test_signal_track_holds_stationary_imu_drift_across_all_statuses(self):
+        # Stationary desk (rms=0.003) with indoor GPS wandering 40-80 m across good, weak, and no_fix
+        seq = [
+            ("2026-12-09T10:00:00+00:00", True, -1.26510, 36.81130, 5, 2.0, 1.2),
+            ("2026-12-09T10:00:05+00:00", True, -1.26540, 36.81160, 4, 2.2, 4.2),
+            ("2026-12-09T10:00:10+00:00", True, -1.26580, 36.81190, 3, 6.5, 3.8),
+            ("2026-12-09T10:00:15+00:00", False, None, None, None, None, None),
+            ("2026-12-09T10:00:20+00:00", True, -1.26560, 36.81170, 5, 1.9, 2.1),
+        ]
+        for ts, fix, lat, lon, sats, hdop, spd in seq:
+            gps = dict(fix=False) if not fix else dict(fix=True, latitude=lat, longitude=lon, satellites=sats, hdop=hdop, speed_kmh=spd)
+            self._post(dict(device_id="tracker-001", sampled_at=ts, gps=gps, imu=dict(rms_movement=0.003)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        coords = [(i["lat"], i["lon"]) for i in pos["signal_track"] if i["lat"] is not None]
+        # All stationary coordinates stay locked to the initial strong anchor (-1.2651, 36.8113)
+        self.assertTrue(len(coords) >= 1)
+        for lat, lon in coords:
+            self.assertAlmostEqual(lat, -1.26510, places=5)
+            self.assertAlmostEqual(lon, 36.81130, places=5)
+
 
 if __name__ == "__main__":
     unittest.main()

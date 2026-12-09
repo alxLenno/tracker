@@ -57,11 +57,18 @@ def _avg(values):
     return round(sum(nums) / len(nums), 2) if nums else None
 
 
+def _is_imu_still(payload):
+    imu = payload.get("imu") if isinstance(payload.get("imu"), dict) else {}
+    rms = imu.get("rms_movement")
+    return type(rms) in (int, float) and math.isfinite(rms) and 0 <= rms <= 0.015
+
+
 def build_signal_track(rows):
     """Build a compact chronological track of GPS signal states (good/weak/no_fix/unknown) per device."""
     track = []
     last_by_dev = {}
     last_coord_by_dev = {}
+    release_streak = {}
     for row_id, received_at, raw in rows:
         try:
             payload = json.loads(raw)
@@ -82,6 +89,7 @@ def build_signal_track(rows):
 
         prev = last_by_dev.get(device)
         if status == "no_fix":
+            release_streak[device] = 0
             if prev is not None and prev["status"] == "no_fix":
                 prev["end_t"] = sampled_at
                 prev["count"] += 1
@@ -95,7 +103,10 @@ def build_signal_track(rows):
         if lat is None or lon is None:
             continue
 
-        # Suppress impossible multipath teleports (>100 m at >200 km/h) and stationary indoor weak-GPS jitter
+        # Suppress impossible multipath teleports (>100 m at >200 km/h) and IMU-confirmed stationary drift
+        still = _is_imu_still(payload)
+        spd = point.get("speed")
+        spd_low = spd is None or (type(spd) in (int, float) and math.isfinite(spd) and 0 <= spd <= 6)
         prev_c = last_coord_by_dev.get(device)
         if prev_c is not None:
             t_prev = _parse_ts(prev_c["end_t"])
@@ -104,30 +115,44 @@ def build_signal_track(rows):
             step_m = distance_m({"latitude": prev_c["lat"], "longitude": prev_c["lon"]},
                                 {"latitude": lat, "longitude": lon})
             if step_m > 100 and (dt <= 0 or step_m / dt > 200 / 3.6):
-                # Implausible jump: drop the wild coordinate spike
+                # Implausible teleport: drop the wild coordinate spike
                 continue
-            imu = payload.get("imu") if isinstance(payload.get("imu"), dict) else {}
-            rms = imu.get("rms_movement")
-            spd = point.get("speed")
-            stationary = (type(rms) in (int, float) and math.isfinite(rms) and 0 <= rms <= 0.015
-                          and (spd is None or (type(spd) in (int, float) and math.isfinite(spd) and spd <= 4)))
-            if stationary and status == "weak" and 0 <= dt <= 600 and step_m < 250:
-                # Hold stationary anchor coordinate so weak-signal drift does not scribble spiderwebs
-                lat, lon = prev_c["lat"], prev_c["lon"]
+            if prev_c.get("_still") and still and 0 <= dt <= 1800 and step_m <= 300:
+                if spd_low or status != "good":
+                    release_streak[device] = 0
+                    # Upgrade a weak stationary anchor only if we haven't locked a strong fix here yet
+                    if not (not prev_c.get("_good_anchor") and status == "good"):
+                        lat, lon = prev_c["lat"], prev_c["lon"]
+                else:
+                    release_streak[device] = release_streak.get(device, 0) + 1
+                    if release_streak[device] < 3:
+                        lat, lon = prev_c["lat"], prev_c["lon"]
+            else:
+                release_streak[device] = 0
 
         # Collapse stationary identical consecutive fixes with same status to keep payloads compact
+        good_anchor = (status == "good") or (
+            prev_c is not None and prev_c.get("_good_anchor", False)
+            and abs(prev_c["lat"] - lat) < 1e-6 and abs(prev_c["lon"] - lon) < 1e-6
+        )
         if (prev is not None and prev["status"] == status and prev["lat"] is not None
                 and abs(prev["lat"] - lat) < 1e-6 and abs(prev["lon"] - lon) < 1e-6):
             prev["end_t"] = sampled_at
             prev["count"] += 1
+            prev["_still"] = prev.get("_still", False) or still
+            prev["_good_anchor"] = prev.get("_good_anchor", False) or good_anchor
             last_coord_by_dev[device] = prev
             continue
         item = dict(id=row_id, device_id=device, t=sampled_at, end_t=sampled_at,
-                    status=status, lat=round(lat, 6), lon=round(lon, 6), count=1, reason=reason)
+                    status=status, lat=round(lat, 6), lon=round(lon, 6), count=1, reason=reason,
+                    _still=still, _good_anchor=good_anchor)
         track.append(item)
         last_by_dev[device] = item
         last_coord_by_dev[device] = item
 
+    for item in track:
+        item.pop("_still", None)
+        item.pop("_good_anchor", None)
     track.sort(key=lambda item: (item["t"], item["id"]))
     return track
 
