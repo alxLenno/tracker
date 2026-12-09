@@ -66,14 +66,15 @@ def _imu_rms(payload):
 def build_signal_track(rows):
     """Build a compact chronological track of GPS signal states (good/weak/no_fix/unknown) per device.
 
-    Uses the MPU-6050 IMU and multi-sample confirmation so a stationary tracker stays locked to
-    one clean location despite indoor weak-GPS drift or multipath bounces, while genuine motion
-    releases immediately to draw the color-coded path.
+    Uses rate-independent physical thresholds (elapsed time + displacement + MPU-6050 IMU)
+    so stationary noise filtering and motion release behave identically at 100 ms, 1 s, or 60 s.
     """
     track = []
     last_by_dev = {}
     anchor_by_dev = {}     # Current locked/latest coordinate state per device
-    pending_move = {}      # Unconfirmed candidate move while stationary: {lat, lon, count, status}
+    moving_by_dev = {}     # True once confirmed moving; re-locks after >=10 s still
+    still_since = {}       # Timestamp when IMU returned to quiet while moving
+    pending_move = {}      # Unconfirmed candidate move while stationary
     for row_id, received_at, raw in rows:
         try:
             payload = json.loads(raw)
@@ -110,16 +111,18 @@ def build_signal_track(rows):
 
         rms = _imu_rms(payload)
         has_imu = rms is not None
-        imu_still = has_imu and rms <= 0.02
-        imu_moving = has_imu and rms > 0.025
+        imu_still = has_imu and rms <= 0.015
         spd = point.get("speed")
         spd_val = spd if (type(spd) in (int, float) and math.isfinite(spd) and spd >= 0) else None
-        spd_moving = spd_val is not None and spd_val > 6.0
+        hdop = sig.get("hdop")
+        hdop_good = type(hdop) in (int, float) and math.isfinite(hdop) and 0 < hdop <= 3.0
+        moving_imu = has_imu and rms > 0.015 and (spd_val is not None and spd_val > 3.0) and hdop_good
+        moving_gps = spd_val is not None and spd_val > 6.0
 
         anchor = anchor_by_dev.get(device)
+        t_cur = _parse_ts(sampled_at)
         if anchor is not None:
             t_prev = _parse_ts(anchor["end_t"])
-            t_cur = _parse_ts(sampled_at)
             dt = (t_cur - t_prev).total_seconds() if (t_prev and t_cur) else 0.0
             step_m = distance_m({"latitude": anchor["lat"], "longitude": anchor["lon"]},
                                 {"latitude": lat, "longitude": lon})
@@ -130,8 +133,21 @@ def build_signal_track(rows):
                 continue
 
             if has_imu:
-                # Motion-aware stationary lock when IMU telemetry is present
-                if imu_still:
+                is_moving = moving_by_dev.get(device, False)
+                if is_moving:
+                    # While moving, record every real step cleanly until still for >=10 s
+                    if imu_still and (spd_val is None or spd_val <= 6.0):
+                        t_still = still_since.get(device)
+                        if t_still is None:
+                            still_since[device] = t_cur
+                        elif t_cur and (t_cur - t_still).total_seconds() >= 10.0:
+                            moving_by_dev[device] = False
+                            still_since.pop(device, None)
+                            lat, lon = anchor["lat"], anchor["lon"]
+                    else:
+                        still_since.pop(device, None)
+                else:
+                    # Stationary lock — rate-independent physical confirmation (matches route_filter.py)
                     if not anchor.get("_good_anchor") and status == "good" and step_m <= 500:
                         # Upgrade initial stationary weak anchor in-place to the first strong fix
                         old_lat, old_lon = anchor["lat"], anchor["lon"]
@@ -144,61 +160,52 @@ def build_signal_track(rows):
                                 prev_item["_good_anchor"] = True
                         pending_move.pop(device, None)
                     elif status == "good" and step_m > 300:
-                        # Possibly relocated while powered off/in tunnel; require 2 nearby strong fixes
+                        # Large relocation (e.g. moved while powered off / in tunnel): confirm with 2 nearby strong fixes
                         cand = pending_move.get(device)
-                        if cand and distance_m({"latitude": cand["lat"], "longitude": cand["lon"]},
-                                               {"latitude": lat, "longitude": lon}) <= 80:
+                        if (cand and cand["kind"] == "reloc"
+                                and distance_m({"latitude": cand["lat"], "longitude": cand["lon"]},
+                                               {"latitude": lat, "longitude": lon}) <= 80):
                             cand["count"] += 1
                             if cand["count"] >= 2:
                                 pending_move.pop(device, None)
                             else:
                                 lat, lon = anchor["lat"], anchor["lon"]
                         else:
-                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
-                                                        first_t=sampled_at, count=1)
+                            pending_move[device] = dict(kind="reloc", lat=lat, lon=lon, first_lat=lat,
+                                                        first_lon=lon, first_t=sampled_at, last_t=sampled_at, count=1)
                             lat, lon = anchor["lat"], anchor["lon"]
-                    elif status == "good" and spd_moving and step_m >= 30:
-                        # Quiet-IMU high-speed travel: require >=3 samples, >=15s, >=100m from anchor, >=50m progress
+                    elif status == "good" and (moving_imu or moving_gps):
+                        evidence = "imu" if moving_imu else "gps"
                         cand = pending_move.get(device)
-                        if cand:
+                        sep = -1.0
+                        if cand and t_cur:
+                            t_last = _parse_ts(cand["last_t"])
+                            sep = (t_cur - t_last).total_seconds() if t_last else -1.0
+                        if not cand or cand["kind"] != evidence or not (0 < sep <= 150):
+                            pending_move[device] = dict(kind=evidence, lat=lat, lon=lon, first_lat=lat,
+                                                        first_lon=lon, first_t=sampled_at, last_t=sampled_at, count=1)
+                            lat, lon = anchor["lat"], anchor["lon"]
+                        else:
                             t0 = _parse_ts(cand["first_t"])
                             span = (t_cur - t0).total_seconds() if (t0 and t_cur) else 0.0
                             prog = distance_m({"latitude": cand["first_lat"], "longitude": cand["first_lon"]},
                                               {"latitude": lat, "longitude": lon})
                             cand["count"] += 1
                             cand["lat"], cand["lon"] = lat, lon
-                            if cand["count"] >= 3 and span >= 15 and step_m >= 100 and prog >= 50:
+                            cand["last_t"] = sampled_at
+                            released = (
+                                (evidence == "imu" and cand["count"] >= 2 and span >= 10 and prog >= 14 and step_m >= 25)
+                                or (evidence == "gps" and cand["count"] >= 3 and span >= 15 and step_m >= 100 and prog >= 50)
+                            )
+                            if released:
                                 pending_move.pop(device, None)
+                                moving_by_dev[device] = True
+                                still_since.pop(device, None)
                             else:
                                 lat, lon = anchor["lat"], anchor["lon"]
-                        else:
-                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
-                                                        first_t=sampled_at, count=1)
-                            lat, lon = anchor["lat"], anchor["lon"]
                     else:
                         pending_move.pop(device, None)
                         lat, lon = anchor["lat"], anchor["lon"]
-                else:
-                    # IMU detected vibration/motion: require brief confirmation so desk bumps don't scribble spikes
-                    if status == "weak" and not imu_moving:
-                        lat, lon = anchor["lat"], anchor["lon"]
-                    elif step_m < 15:
-                        lat, lon = anchor["lat"], anchor["lon"]
-                    else:
-                        cand = pending_move.get(device)
-                        needed = 2 if (imu_moving and status == "good") else 3
-                        if cand and distance_m({"latitude": cand["lat"], "longitude": cand["lon"]},
-                                               {"latitude": lat, "longitude": lon}) <= 120:
-                            cand["count"] += 1
-                            cand["lat"], cand["lon"] = lat, lon
-                            if cand["count"] >= needed:
-                                pending_move.pop(device, None)
-                            else:
-                                lat, lon = anchor["lat"], anchor["lon"]
-                        else:
-                            pending_move[device] = dict(lat=lat, lon=lon, first_lat=lat, first_lon=lon,
-                                                        first_t=sampled_at, count=1)
-                            lat, lon = anchor["lat"], anchor["lon"]
 
         # Collapse identical consecutive coordinates with same status
         good_anchor = (status == "good") or (

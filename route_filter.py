@@ -63,19 +63,21 @@ def filter_route(points):
                 separation = ((datetime.fromisoformat(point['received_at']) -
                                datetime.fromisoformat(candidate['received_at'])).total_seconds()
                               if candidate else -1)
-                if kind != evidence or not 0 < separation <= 90:
+                if kind != evidence or not 0 < separation <= 150:
                     count = 0
                     first_cand = point
                 releases[device] = (point, first_cand, count + 1, evidence)
+                span = (datetime.fromisoformat(point['received_at']) -
+                        datetime.fromisoformat(first_cand['received_at'])).total_seconds()
+                progress = distance_m(first_cand, point)
                 if moving_imu:
-                    if count + 1 < 2:
+                    # Rate-independent physical confirmation (works for 100 ms, 1 s, 15 s, 60 s):
+                    # requires >=10 s sustained motion and >=14 m forward progress (>=25 m from anchor).
+                    if count + 1 < 2 or span < 10 or progress < 14 or distance < 25:
                         continue
                 else:
-                    # Without IMU vibration, require sustained travel (>=15 s and >=100 m)
-                    # so brief 1 Hz indoor GPS Kalman glides do not release the stationary lock.
-                    span = (datetime.fromisoformat(point['received_at']) -
-                            datetime.fromisoformat(first_cand['received_at'])).total_seconds()
-                    if count + 1 < 3 or span < 15 or distance < 100 or distance_m(first_cand, point) < 50:
+                    # Without IMU vibration, require sustained travel (>=15 s, >=100 m from anchor, >=50 m progress).
+                    if count + 1 < 3 or span < 15 or distance < 100 or progress < 50:
                         continue
                 point['route_break'] = True
             elif elapsed > 300 or elapsed < 0:

@@ -200,17 +200,53 @@ class RouteReportTests(unittest.TestCase):
         self.assertEqual(len(unique_coords), 1)
         self.assertEqual(unique_coords, {(-1.26511, 36.81146)})
 
-        # Now simulate real physical motion (IMU rms=0.08 + moving good fixes) -> unlocks cleanly!
-        for k, (ts, lat, lon) in enumerate([
+        # Now simulate real physical motion over >=10 s (works at any rate: 100 ms, 1 s, or 60 s) -> unlocks cleanly!
+        for ts, lat, lon in [
             ("2026-12-09T11:35:00+00:00", -1.26550, 36.81180),
-            ("2026-12-09T11:35:05+00:00", -1.26590, 36.81210),
-        ]):
+            ("2026-12-09T11:35:12+00:00", -1.26590, 36.81210),
+        ]:
             self._post(dict(device_id="tracker-001", sampled_at=ts,
                             gps=dict(fix=True, latitude=lat, longitude=lon, satellites=6, hdop=1.5, speed_kmh=15.0),
                             imu=dict(rms_movement=0.08)))
         pos2 = self.client.get("/api/positions", headers=self.headers).get_json()
         moved_coords = [(i["lat"], i["lon"]) for i in pos2["signal_track"] if i["lat"] is not None]
         self.assertIn((-1.2659, 36.8121), moved_coords)
+
+    def test_rate_independent_desk_vibration_at_1hz_and_real_walk_at_60s(self):
+        # 1) Stationary desk vibration at 1 Hz (rms 0.025..0.045, small indoor drift <15 m) stays locked!
+        self._post(dict(device_id="desk-1hz", sampled_at="2026-12-09T12:40:00+00:00",
+                        gps=dict(fix=True, latitude=-1.26488, longitude=36.81145, satellites=6, hdop=1.4, speed_kmh=0.5),
+                        imu=dict(rms_movement=0.003)))
+        for sec, (lat, lon, spd, rms) in enumerate([
+            (-1.26449, 36.81167, 5.4, 0.027),
+            (-1.26450, 36.81168, 5.5, 0.022),
+            (-1.26450, 36.81184, 7.4, 0.024),
+            (-1.26446, 36.81187, 5.1, 0.037),
+            (-1.26444, 36.81187, 5.4, 0.046),
+        ], start=1):
+            self._post(dict(device_id="desk-1hz", sampled_at=f"2026-12-09T12:43:{40 + sec:02d}+00:00",
+                            gps=dict(fix=True, latitude=lat, longitude=lon, satellites=5, hdop=1.8, speed_kmh=spd),
+                            imu=dict(rms_movement=rms)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        desk_pts = [p for p in pos["points"] if p["device_id"] == "desk-1hz"]
+        desk_sig = {(s["lat"], s["lon"]) for s in pos["signal_track"] if s["device_id"] == "desk-1hz" and s["lat"] is not None}
+        self.assertEqual(len(desk_pts), 1)
+        self.assertEqual(desk_sig, {(-1.26488, 36.81145)})
+
+        # 2) Same filter at 60 s interval: real walk unlocks cleanly on sample 2 (60 s >= 10 s, >25 m)!
+        for ts, lat, lon, spd, rms in [
+            ("2026-12-09T12:00:00+00:00", -1.26500, 36.81100, 0.3, 0.003),
+            ("2026-12-09T12:01:00+00:00", -1.26550, 36.81140, 4.8, 0.045),
+            ("2026-12-09T12:02:00+00:00", -1.26610, 36.81190, 5.0, 0.050),
+        ]:
+            self._post(dict(device_id="walk-60s", sampled_at=ts,
+                            gps=dict(fix=True, latitude=lat, longitude=lon, satellites=6, hdop=1.5, speed_kmh=spd),
+                            imu=dict(rms_movement=rms)))
+        pos2 = self.client.get("/api/positions", headers=self.headers).get_json()
+        walk_pts = [p for p in pos2["points"] if p["device_id"] == "walk-60s"]
+        walk_sig = [(s["lat"], s["lon"]) for s in pos2["signal_track"] if s["device_id"] == "walk-60s" and s["lat"] is not None]
+        self.assertEqual(len(walk_pts), 2)
+        self.assertIn((-1.2661, 36.8119), walk_sig)
 
     def test_1hz_indoor_kalman_speed_glide_and_initial_weak_anchor_stay_locked(self):
         # Initial weak fix 200 m east while still -> first good fix at real desk -> 5-second 1 Hz fake 11 km/h glide!
