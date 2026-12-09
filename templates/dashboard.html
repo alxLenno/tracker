@@ -26,6 +26,55 @@
 .views{min-width:0;min-height:0;display:flex;flex-direction:column;overflow:hidden}.view-tabs{display:flex;gap:8px;padding:12px 18px;border-bottom:1px solid var(--line);background:var(--panel)}.view-tabs button{width:auto;margin:0;min-width:100px;background:transparent;color:var(--muted);border:1px solid var(--line)}.view-tabs button[aria-selected=true]{background:var(--accent);color:#1d2b16;border-color:var(--accent)}#map-panel{flex:1;min-height:0}#motion-panel{flex:1;overflow:auto;padding:28px}#motion-panel[hidden],#map-panel[hidden]{display:none}#motion{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:24px}.motion-scene{height:220px}.motion-model{width:70px;height:112px;font-size:32px}.motion-device svg{max-height:180px}.motion-device h3{font-size:18px}@media(max-width:760px){.views{order:1;min-height:460px}#motion-panel{padding:20px}#map-panel #map{min-height:0}.layout{grid-template-rows:65dvh auto}}
 .route-recorder{margin:24px 0;padding:18px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.route-recorder h2{font-size:17px}.route-recorder p{font-size:12px;color:var(--muted);line-height:1.7}.route-row{display:grid;grid-template-columns:1fr 1fr;gap:8px}.route-row button{padding:0 8px}.route-recorder button:disabled{opacity:.4;cursor:default;box-shadow:none}.route-recorder input[type=range]{padding:0;height:28px;accent-color:var(--accent)}#route-clock{font-size:13px;display:block;font-variant-numeric:tabular-nums}#playback-controls[hidden]{display:none}.route-recorder details{margin-top:14px;font-size:13px}.route-recorder input[type=datetime-local]{font-size:12px;padding:0 8px;min-width:0}
 .tracker-dot.weak{background:#d58b17;box-shadow:0 0 0 6px #d58b1733,0 3px 12px #17322855}.tracker-dot.weak-offline{background:#718096;box-shadow:0 0 0 6px #d58b1733}.badge.weak,.badge.weak-offline{background:#a96d171f;color:#a96d17}
+#live-panel{flex:1;overflow:auto;padding:24px 28px}#live-panel[hidden]{display:none}
+.live-toolbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:18px}
+.live-toolbar button{width:auto;margin:0;height:38px;padding:0 14px;font-size:13px}
+.live-rate-label{display:inline-flex;align-items:center;gap:8px;margin:0;font-size:13px;color:var(--muted)}
+.live-rate-select{width:auto;height:38px;font-size:13px;padding:0 32px 0 10px}
+.live-pill{padding:6px 12px;border-radius:999px;font-size:12px;font-weight:700;background:#1c272f;color:var(--muted);border:1px solid var(--line);margin-right:auto}
+.live-pill.ok{background:#20a87822;color:#7df2c3;border-color:#20a87855}
+.live-pill.warn{background:#d58b1722;color:#f5c26b;border-color:#d58b1755}
+.live-pill.err{background:#ad4a4322;color:#ffb4ac;border-color:#ad4a4355}
+.live-pipeline{display:flex;align-items:center;gap:0;margin-bottom:20px;padding:16px;background:var(--panel);border:1px solid var(--line);border-radius:12px;overflow-x:auto}
+.pipe-node{position:relative;flex:0 0 auto;min-width:128px;padding:10px 14px;border-radius:10px;background:#10171d;border:1px solid #35434c;transition:border-color .25s,box-shadow .25s}
+.pipe-node strong{display:block;font-size:13px;color:var(--ink)}
+.pipe-node small{display:block;font-size:11px;color:var(--muted);margin-top:2px}
+.pipe-dot{position:absolute;top:10px;right:10px;width:8px;height:8px;border-radius:50%;background:#3a4852;transition:background .2s,box-shadow .2s}
+.pipe-node.active{border-color:var(--accent);box-shadow:0 0 18px #b9ed8022}
+.pipe-node.active .pipe-dot{background:var(--accent);box-shadow:0 0 10px var(--accent)}
+.pipe-node.warn{border-color:#d58b17}
+.pipe-node.warn .pipe-dot{background:#d58b17}
+.pipe-link{position:relative;flex:1 1 36px;min-width:24px;height:2px;background:#2a363f;overflow:hidden}
+.pipe-pulse{position:absolute;top:-2px;left:-30%;width:30%;height:6px;border-radius:3px;background:linear-gradient(90deg,transparent,var(--accent),#20a878);opacity:0}
+.pipe-pulse.go{animation:pipeFlow .65s ease-out}
+@keyframes pipeFlow{0%{left:-30%;opacity:1}100%{left:105%;opacity:0}}
+.live-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.live-kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.live-kpi small{display:block;font-size:12px;color:var(--muted)}
+.live-kpi strong{display:block;font-size:22px;font-weight:800;letter-spacing:-.5px;margin-top:4px;font-variant-numeric:tabular-nums;color:var(--ink)}
+.live-kpi span{display:block;font-size:11px;color:#8b9da7;margin-top:3px}
+.live-chart-wrap,.live-batches,.live-feed-wrap{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:18px}
+.live-section-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:10px}
+.live-section-head h3,.live-batches h3{margin:0;font-size:14px;font-weight:700}
+.live-section-head small{font-size:12px;color:var(--muted)}
+.live-chart{display:block;width:100%;height:130px;background:#0e151a;border-radius:8px}
+.live-batch-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.live-batch-chip{font-size:12px;font-family:ui-monospace,monospace;padding:5px 10px;border-radius:6px;background:#10171d;border:1px solid #35434c;color:#cad6dc}
+.live-feed-list{display:flex;flex-direction:column;gap:6px;max-height:420px;overflow:auto}
+.live-row{border:1px solid #26333c;border-radius:8px;background:#10171d;overflow:hidden;transition:border-color .4s,background .4s}
+.live-row.flash{border-color:var(--accent);background:#1b281c}
+.live-row-summary{width:100%;margin:0;height:auto;padding:10px 12px;background:transparent;color:var(--ink);border:0;border-radius:0;display:flex;align-items:center;gap:10px;flex-wrap:wrap;text-align:left;font-size:12px;font-weight:500;font-family:ui-monospace,monospace;box-shadow:none}
+.live-row-summary:hover{background:#18232b;box-shadow:none}
+.live-id{color:var(--accent);font-weight:700;min-width:48px}
+.live-time{color:#cad6dc;min-width:86px}
+.live-dev{color:#edf3f4;font-weight:700}
+.live-sig{padding:2px 7px;border-radius:4px;font-size:11px;font-weight:700}
+.live-sig.good{background:#20a87826;color:#7df2c3}
+.live-sig.weak{background:#d58b1726;color:#f5c26b}
+.live-sig.no_fix,.live-sig.unknown,.live-sig.stale,.live-sig.insufficient{background:#71809626;color:#b2c0c8}
+.live-coord{color:#b9ed80}
+.live-meta{color:var(--muted);margin-left:auto}
+.live-json{margin:0;padding:12px;background:#0a0f13;border-top:1px solid #26333c;font:12px/1.5 ui-monospace,monospace;color:#b9d8c9;overflow:auto;max-height:240px}
 </style>
 </head>
 <body>
@@ -83,13 +132,15 @@
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
 <footer>Green markers show accepted positions; amber markers show approximate weak-signal fixes. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. The tracker samples and uploads every minute; cellular delays can affect arrival times.</footer>
 </aside><section class="views" aria-label="Tracker views">
-<div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button></div>
+<div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button><button type="button" id="live-tab" role="tab" aria-selected="false" aria-controls="live-panel" tabindex="-1">Live Feed</button></div>
 <div id="map-panel" role="tabpanel" aria-labelledby="map-tab"><div id="map" aria-label="Tracker location map"></div></div>
 <div id="motion-panel" role="tabpanel" aria-labelledby="motion-tab" hidden><h2>Device motion</h2><p class="intro">Movement intensity and peak acceleration from your device.</p><div id="motion"><p class="telemetry-empty">Connect to see motion.</p></div></div>
+<div id="live-panel" role="tabpanel" aria-labelledby="live-tab" hidden><h2>Real-time ingest visualizer</h2><p class="intro">Watch packets enter the server and dashboard live, inspect arrival timing, and expand raw payloads.</p><div id="live-stream"><p class="telemetry-empty">Connect to see live incoming data.</p></div></div>
 </section></main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="{{ url_for('static', filename='motion.js') }}"></script>
 <script src="{{ url_for('static', filename='route_playback.js') }}"></script>
+<script src="{{ url_for('static', filename='live_stream.js') }}"></script>
 <script>
 const map=L.map('map').setView([0,20],3);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'}).addTo(map);
@@ -99,14 +150,17 @@ mapNotice.onAdd=()=>{const box=L.DomUtil.create('div','map-notice');box.id='map-
 mapNotice.addTo(map);
 
 const layers=L.featureGroup().addTo(map), $=id=>document.getElementById(id);
+let liveStream=null;
+const views=['map','motion','live'];
 function selectView(name){
- for(const view of ['map','motion']){const active=view===name;$(view+'-tab').setAttribute('aria-selected',String(active));$(view+'-tab').tabIndex=active?0:-1;$(view+'-panel').hidden=!active;}
+ for(const view of views){const active=view===name;$(view+'-tab').setAttribute('aria-selected',String(active));$(view+'-tab').tabIndex=active?0:-1;$(view+'-panel').hidden=!active;}
+ if(liveStream)liveStream.setActive(name==='live');
  if(name==='map')requestAnimationFrame(()=>map.invalidateSize({pan:false}));
- else {draw.motionVersion=null;draw();}
+ else if(name==='motion'){draw.motionVersion=null;draw();}
 }
-for(const name of ['map','motion']){
+for(const name of views){
  $(name+'-tab').onclick=()=>selectView(name);
- $(name+'-tab').onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const next=e.key==='Home'?'map':e.key==='End'?'motion':name==='map'?'motion':'map';selectView(next);$(next+'-tab').focus();}};
+ $(name+'-tab').onkeydown=e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();const idx=views.indexOf(name);const next=e.key==='Home'?views[0]:e.key==='End'?views[views.length-1]:views[(idx+(e.key==='ArrowRight'?1:-1)+views.length)%views.length];selectView(next);$(next+'-tab').focus();}};
 }
 
 const publicDemo={{ public_demo | tojson }};
@@ -276,10 +330,16 @@ async function refresh(){if(!connected||busy)return;busy=true;const version=gene
  try{const r=await fetch('/api/positions',{headers:publicDemo?{}:{'X-API-Key':key},cache:'no-store'});if(version!==generation)return;if(!r.ok)throw Error(r.status===401?'Incorrect API key. Please reconnect.':'Unable to fetch positions ('+r.status+').');const data=await r.json();if(version!==generation)return;points=data.points;weakPoints=data.weak_positions||[];devices=data.devices||[];motion=data.motion||[];lastSync=Date.now();syncIntervalUi();draw();$('status').textContent=weakPoints.length?'Connected · weak GPS signal · updated '+new Date().toLocaleTimeString():points.length?'Connected · updated '+new Date().toLocaleTimeString():'Connected · waiting for GPS readings.';}
  catch(e){if(version===generation)$('status').textContent=e.message;}finally{busy=false;}
 }
-if($('connect'))$('connect').onsubmit=e=>{e.preventDefault();generation++;connected=true;key=$('key').value;$('key').value='';first=true;refresh();};
-if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';routePlayback?.live();points=[];weakPoints=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
+if($('connect'))$('connect').onsubmit=e=>{e.preventDefault();generation++;connected=true;key=$('key').value;$('key').value='';first=true;liveStream?.reset();refresh();};
+if($('disconnect'))$('disconnect').onclick=()=>{generation++;connected=false;key='';routePlayback?.live();liveStream?.reset();points=[];weakPoints=[];devices=[];motion=[];lastSync=0;layers.clearLayers();markers.clear();trails.clear();draw();$('status').textContent='Disconnected. Location data cleared.';};
 $('history-window').onchange=()=>{first=true;draw();};
 $('fit').onclick=fit;setInterval(refresh,1000);
+liveStream=createLiveStream({
+ container:$('live-stream'),
+ getDevice:()=>$('device').value||'',
+ getHeaders:()=>publicDemo?{}:{'X-API-Key':key},
+ isConnected:()=>connected
+});
 routePlayback=createRoutePlayback({map,L,
  getDevice:()=> $('device').value||(devices.length===1?devices[0].device_id:null),
  getHeaders:()=>publicDemo?{}:{'X-API-Key':key},isConnected:()=>connected,

@@ -97,3 +97,19 @@ class MQTTBridgeTest(unittest.TestCase):
         msg=SimpleNamespace(topic='t/tracker-001/u/60/batch-subsec',retain=False,payload=raw)
         self.bridge.on_message(SimpleNamespace(publish=lambda *a,**k:self.calls.append((a,k))),None,msg)
         self.assertEqual(self.calls[-1],(('t/tracker-001/a/batch-subsec',b'ok'),{'qos':1,'retain':False}))
+
+    def test_live_feed_endpoint_cursors_filters_and_serves_asset(self):
+        app=create_app({'DATABASE':self.db,'TRACKER_API_KEY':'test','TESTING':True,'PUBLIC_DEMO':True})
+        api=app.test_client()
+        with api.get('/static/live_stream.js') as asset:
+            self.assertEqual(asset.status_code,200)
+        api.post('/api/tracker',json={'device_id':'tracker-001','gps':{'fix':True,'latitude':-1.26,'longitude':36.81,'satellites':6,'hdop':1.5}},headers={'X-API-Key':'test'})
+        api.post('/api/tracker',json={'device_id':'tracker-002','gps':{'fix':False}},headers={'X-API-Key':'test'})
+        first=api.get('/api/live-feed').get_json()
+        self.assertEqual(len(first['events']),2)
+        self.assertGreater(first['latest_id'],0)
+        empty=api.get(f"/api/live-feed?since_id={first['latest_id']}").get_json()
+        self.assertEqual(empty['events'],[])
+        filtered=api.get('/api/live-feed?device_id=tracker-001').get_json()
+        self.assertEqual([e['device_id'] for e in filtered['events']],['tracker-001'])
+        self.assertEqual(filtered['events'][0]['gps_signal']['status'],'good')

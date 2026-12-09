@@ -164,6 +164,77 @@ def create_app(config=None):
             rows = db.execute("SELECT device_id, interval_ms, updated_at FROM device_config ORDER BY device_id").fetchall()
         return jsonify(configs={d: {"interval_ms": int(ms), "updated_at": ts} for d, ms, ts in rows}, min_ms=100, max_ms=60000)
 
+    @app.get("/api/live-feed")
+    def live_feed():
+        supplied = request.headers.get("X-API-Key", "")
+        if not app.config["PUBLIC_DEMO"] and not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
+            return jsonify(error="Unauthorized"), 401
+        try:
+            since_id = max(0, int(request.args.get("since_id", "0")))
+            limit = max(1, min(100, int(request.args.get("limit", "40"))))
+        except ValueError:
+            return jsonify(error="since_id and limit must be integers"), 400
+        device_filter = request.args.get("device_id", "").strip()
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            if device_filter:
+                rows = db.execute(
+                    """SELECT id, received_at, payload FROM readings
+                       WHERE id > ? AND CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                       ORDER BY id DESC LIMIT ?""",
+                    (since_id, device_filter, limit),
+                ).fetchall()
+            else:
+                rows = db.execute(
+                    "SELECT id, received_at, payload FROM readings WHERE id > ? ORDER BY id DESC LIMIT ?",
+                    (since_id, limit),
+                ).fetchall()
+            batch_rows = db.execute(
+                "SELECT device_id, batch_id, received_at, record_count FROM batches ORDER BY received_at DESC LIMIT 8"
+            ).fetchall()
+            configs = dict(db.execute("SELECT device_id, interval_ms FROM device_config").fetchall())
+        events = []
+        latest_id = since_id
+        for row_id, received_at, raw in reversed(rows):
+            latest_id = max(latest_id, row_id)
+            try:
+                payload = json.loads(raw)
+                if not isinstance(payload, dict):
+                    payload = {}
+            except ValueError:
+                payload = {}
+            sampled_at = sample_time(payload, received_at)
+            try:
+                latency_s = round((datetime.fromisoformat(received_at) - datetime.fromisoformat(sampled_at)).total_seconds(), 2)
+            except ValueError:
+                latency_s = None
+            sig, _ = gps_signal(payload, received_at)
+            events.append(dict(
+                id=row_id,
+                received_at=received_at,
+                sampled_at=sampled_at,
+                latency_s=latency_s,
+                device_id=str(payload.get("device_id", "unknown")),
+                payload_bytes=len(raw.encode("utf-8")),
+                gps=payload.get("gps") if isinstance(payload.get("gps"), dict) else None,
+                gps_signal=sig,
+                imu=payload.get("imu") if isinstance(payload.get("imu"), dict) else None,
+                report_interval_s=payload.get("report_interval_s"),
+                payload=payload,
+            ))
+        bridge = app.extensions.get("mqtt_bridge")
+        mqtt_status = bridge.status() if bridge else {"enabled": False, "connected": False, "last_received_at": None}
+        batches = [dict(device_id=d, batch_id=b, received_at=t, record_count=c) for d, b, t, c in batch_rows]
+        response = jsonify(
+            server_time=datetime.now(timezone.utc).isoformat(),
+            latest_id=latest_id,
+            mqtt=mqtt_status,
+            configs={d: int(ms) for d, ms in configs.items()},
+            batches=batches,
+            events=events,
+        )
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
     @app.get("/api/route-history")
     def route_history():
         supplied = request.headers.get("X-API-Key", "")
