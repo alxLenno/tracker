@@ -398,7 +398,8 @@ function draw(){
  const history=groups.get(id)||[],weak=weakGroups.get(id),normal=history[history.length-1];
  const sigItems=sigGroups.get(id)||[];
  const priorSig=[...signalTrack].reverse().find(s=>s.device_id===id&&s.lat!=null&&s.lon!=null&&Date.parse(s.end_t||s.t)<cutoff);
- const priorCoord=priorSig?[priorSig.lat,priorSig.lon]:(device?.last_known_position?[device.last_known_position.latitude,device.last_known_position.longitude]:null);
+ const priorLastKnown=device?.last_known_position&&Date.parse(device.last_known_position.received_at)<cutoff?device.last_known_position:null;
+ const priorCoord=priorSig?[priorSig.lat,priorSig.lon]:(priorLastKnown?[priorLastKnown.latitude,priorLastKnown.longitude]:null);
  const lastSigCoord=[...sigItems].reverse().find(s=>s.lat!=null&&s.lon!=null);
  const fallbackSig=lastSigCoord?{id:lastSigCoord.id,device_id:id,received_at:lastSigCoord.end_t||lastSigCoord.t,latitude:lastSigCoord.lat,longitude:lastSigCoord.lon,weak_signal:lastSigCoord.status==='weak',signal_reason:lastSigCoord.reason}
   :(device?.last_known_position?{id:device.last_known_position.id||-1,device_id:id,received_at:device.last_known_position.received_at,latitude:device.last_known_position.latitude,longitude:device.last_known_position.longitude,weak_signal:false,signal_reason:''}:null);
