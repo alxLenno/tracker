@@ -12,6 +12,41 @@ window.RouteTimeline = {
       result[result.length-1].push([p.latitude,p.longitude]);
     }
     return result;
+  },
+  signalSegments(track, cursor) {
+    const segs=[], dropouts=[];
+    let prev=null, cur=null, pendingDropout=null, lastStatus=null, lastTime=null;
+    for(const item of track||[]){
+      const t=Date.parse(item.t);
+      if(!Number.isFinite(t)||t>cursor)break;
+      lastStatus=item.status;lastTime=item.end_t||item.t;
+      if(item.status==='no_fix'){
+        if(pendingDropout){pendingDropout.end_t=item.end_t||item.t;pendingDropout.count+=(item.count||1);}
+        else pendingDropout={start_t:item.t,end_t:item.end_t||item.t,count:item.count||1,entry:prev?[prev.lat,prev.lon]:null};
+        cur=null;continue;
+      }
+      if(item.lat==null||item.lon==null)continue;
+      const c=[item.lat,item.lon];
+      if(pendingDropout){
+        if(pendingDropout.entry){
+          segs.push({status:'no_fix',coords:[pendingDropout.entry,c],count:pendingDropout.count});
+          dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count});
+        }
+        pendingDropout=null;
+      }
+      if(!cur||cur.status!==item.status){
+        const coords=[];
+        if(prev&&(!segs.length||segs[segs.length-1].status!=='no_fix'))coords.push([prev.lat,prev.lon]);
+        coords.push(c);
+        cur={status:item.status,coords};
+        segs.push(cur);
+      }else cur.coords.push(c);
+      prev=item;
+    }
+    if(pendingDropout&&pendingDropout.entry){
+      dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count});
+    }
+    return {segs,dropouts,lastCoord:prev?[prev.lat,prev.lon]:null,lastStatus,lastTime};
   }
 };
 window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,onMode,notice,follow}) {
@@ -47,19 +82,48 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
     $('route-sessions').value='';$('playback-controls').hidden=true;
     onMode(false);list();
   }
+  const SIGNAL_COLORS={good:'#20a878',weak:'#f59e0b',no_fix:'#ef4444',unknown:'#64748b'};
+  const SIGNAL_LABELS={good:'Strong GPS fix',weak:'Weak GPS fix',no_fix:'No GPS fix',unknown:'GPS quality unknown'};
   function render(force=false){
     if(!active||!data)return;
-    const points=data.points, index=window.RouteTimeline.indexAt(points,cursor);
+    const track=Array.isArray(data.signal_track)&&data.signal_track.length?data.signal_track:null;
     $('route-seek').max=Math.max(1,end-start);$('route-seek').value=Math.max(0,cursor-start);
     $('route-clock').textContent=new Date(cursor).toLocaleString();
+    if(track){
+      const key=track.findIndex(item=>Date.parse(item.t)>cursor);
+      const index=key===-1?track.length-1:key-1;
+      const state=window.RouteTimeline.signalSegments(track,cursor);
+      if(force||index!==lastIndex){
+        if(trail)trail.clearLayers();else trail=L.layerGroup().addTo(group);
+        for(const seg of state.segs){
+          const color=SIGNAL_COLORS[seg.status]||SIGNAL_COLORS.unknown;
+          if(seg.coords.length===1)L.circleMarker(seg.coords[0],{radius:4,color,weight:1.5,fillColor:color,fillOpacity:.9}).addTo(trail);
+          else L.polyline(seg.coords,{color,weight:seg.status==='no_fix'?3.5:4.5,opacity:.9,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trail);
+        }
+        for(const d of state.dropouts){
+          L.circleMarker([d.lat,d.lon],{radius:5,color:'#fff',weight:1.5,fillColor:'#ef4444',fillOpacity:.95}).addTo(trail);
+        }
+        if(state.lastCoord){
+          const color=SIGNAL_COLORS[state.lastStatus]||SIGNAL_COLORS.unknown;
+          if(!marker){marker=L.circleMarker(state.lastCoord,{radius:9,color:'#fff',weight:3,fillColor:color,fillOpacity:1}).addTo(group);}
+          else{marker.setLatLng(state.lastCoord);marker.setStyle({fillColor:color});}
+          const tip=document.createElement('span');tip.textContent=(SIGNAL_LABELS[state.lastStatus]||'Recorded GPS')+' · '+new Date(state.lastTime||cursor).toLocaleString();marker.bindTooltip(tip);
+          if(follow()&&index!==lastIndex)map.panTo(state.lastCoord);
+        }else if(marker){group.removeLayer(marker);marker=null;}
+        lastIndex=index;
+      }
+      notice('Playback · '+new Date(cursor).toLocaleString()+(state.lastStatus?' · '+(SIGNAL_LABELS[state.lastStatus]||state.lastStatus):' · no GPS data yet'));
+      return;
+    }
+    const points=data.points, index=window.RouteTimeline.indexAt(points,cursor);
     if(force||index!==lastIndex){
       const segments=window.RouteTimeline.segments(points,index);
-      if(trail)trail.setLatLngs(segments);else trail=L.polyline(segments,{color:'#7058c7',weight:4,opacity:.8}).addTo(group);
+      if(trail&&trail.setLatLngs)trail.setLatLngs(segments);else{if(trail)group.removeLayer(trail);trail=L.polyline(segments,{color:'#20a878',weight:4,opacity:.85}).addTo(group);}
       if(index>=0){
         const p=points[index];
-        if(!marker){marker=L.circleMarker([p.latitude,p.longitude],{radius:9,color:'#fff',weight:3,fillColor:'#7058c7',fillOpacity:1}).addTo(group);}
+        if(!marker){marker=L.circleMarker([p.latitude,p.longitude],{radius:9,color:'#fff',weight:3,fillColor:'#20a878',fillOpacity:1}).addTo(group);}
         else marker.setLatLng([p.latitude,p.longitude]);
-        const tip=document.createElement('span');tip.textContent='Recorded GPS fix · '+new Date(p.received_at).toLocaleString();marker.bindTooltip(tip);
+        const tip=document.createElement('span');tip.textContent='Strong GPS fix · '+new Date(p.received_at).toLocaleString();marker.bindTooltip(tip);
         if(follow()&&index!==lastIndex)map.panTo([p.latitude,p.longitude]);
       }else if(marker){group.removeLayer(marker);marker=null;}
       lastIndex=index;
@@ -67,7 +131,9 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
     notice('Playback · '+new Date(cursor).toLocaleString()+(index<0?' · no GPS fix yet':' · recorded GPS fixes'));
   }
   function fit(){
-    if(data?.points.length)map.fitBounds(L.latLngBounds(data.points.map(p=>[p.latitude,p.longitude])),{padding:[40,40],maxZoom:17});
+    const coords=(data?.signal_track||[]).filter(s=>s.lat!=null&&s.lon!=null).map(s=>[s.lat,s.lon]);
+    const pts=coords.length?coords:(data?.points||[]).map(p=>[p.latitude,p.longitude]);
+    if(pts.length)map.fitBounds(L.latLngBounds(pts),{padding:[40,40],maxZoom:17});
   }
   async function load(id, preserve=false){
     const session=sessions.find(s=>s.id===id);if(!session){showLive();return;}
@@ -91,7 +157,7 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
       if(!Number.isFinite(uploaded)||uploaded<end-60000)message+='Waiting for later uploads; reload after the next batch. ';
       if(result.points.some(p=>p.time_estimated))message+='Some times use upload time or clock estimates. ';
       message+='Playback steps between measured fixes; gaps are not interpolated.';
-      status(message);$('route-play').disabled=!result.points.length;render(true);if(!preserve)fit();
+      status(message);$('route-play').disabled=!(result.points.length||(result.signal_track&&result.signal_track.length));render(true);if(!preserve)fit();
     }catch(error){if(version===requestVersion){status(error.message);notice('Playback unavailable · return to live or reload');}}
   }
   $('record-start').onclick=()=>{
@@ -144,5 +210,5 @@ window.createRoutePlayback = function ({map,L,getDevice,getHeaders,isConnected,o
   setInterval(()=>{if(selected&&!playing&&isConnected())load(selected,true);},60000);
   list();
   if(current())$('record-status').textContent='Recording window restored. Stop whenever you want.';
-  return {get active(){return active;}, fit, live:showLive};
+  return {get active(){return active;}, fit, live:showLive, getSession:()=>sessions.find(s=>s.id===selected)||null};
 };

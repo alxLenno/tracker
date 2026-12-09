@@ -1,0 +1,134 @@
+"""Unit tests for route & GPS signal-status downloadable reports."""
+import json
+import os
+import tempfile
+import unittest
+
+from app import create_app
+
+
+class RouteReportTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.tmp.close()
+        self.app = create_app(dict(
+            DATABASE=self.tmp.name,
+            TRACKER_API_KEY="secret-key",
+            PUBLIC_DEMO=False,
+            TESTING=True,
+        ))
+        self.client = self.app.test_client()
+        self.headers = {"X-API-Key": "secret-key"}
+
+    def tearDown(self):
+        if os.path.exists(self.tmp.name):
+            os.unlink(self.tmp.name)
+
+    def _post(self, payload):
+        r = self.client.post("/api/tracker", json=payload, headers=self.headers)
+        self.assertEqual(r.status_code, 201)
+
+    def _seed_mixed_track(self):
+        # 2 strong fixes -> 2 weak fixes -> 2 no_fix -> 1 recovery strong fix
+        samples = [
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:00:00+00:00",
+                 gps=dict(fix=True, latitude=-1.29210, longitude=36.82190, satellites=7, hdop=1.4, speed_kmh=18.0)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:00:30+00:00",
+                 gps=dict(fix=True, latitude=-1.29250, longitude=36.82240, satellites=6, hdop=1.8, speed_kmh=22.0)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:01:00+00:00",
+                 gps=dict(fix=True, latitude=-1.29300, longitude=36.82290, satellites=3, hdop=6.2, speed_kmh=12.0)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:01:30+00:00",
+                 gps=dict(fix=True, latitude=-1.29340, longitude=36.82330, satellites=2, hdop=8.0, speed_kmh=10.0)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:02:00+00:00",
+                 gps=dict(fix=False)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:02:30+00:00",
+                 gps=dict(fix=False)),
+            dict(device_id="tracker-001", sampled_at="2026-12-09T10:03:00+00:00",
+                 gps=dict(fix=True, latitude=-1.29420, longitude=36.82410, satellites=8, hdop=1.2, speed_kmh=25.0)),
+        ]
+        for s in samples:
+            self._post(s)
+
+    def test_requires_auth_when_not_public(self):
+        r = self.client.get("/api/route-report?device_id=tracker-001")
+        self.assertEqual(r.status_code, 401)
+
+    def test_json_report_captures_all_statuses_and_track_segments(self):
+        self._seed_mixed_track()
+        r = self.client.get(
+            "/api/route-report?device_id=tracker-001&format=json"
+            "&start=2026-12-09T09:59:00Z&end=2026-12-09T10:05:00Z",
+            headers=self.headers,
+        )
+        self.assertEqual(r.status_code, 200)
+        data = r.get_json()
+        summary = data["summary"]
+        self.assertEqual(summary["total_samples"], 7)
+        self.assertEqual(summary["counts"], {"good": 3, "weak": 2, "no_fix": 2, "unknown": 0})
+        self.assertGreater(summary["total_distance_m"], 200)
+
+        # Contiguous zones: strong -> weak -> no_fix -> strong
+        statuses = [z["status"] for z in data["zones"]]
+        self.assertEqual(statuses, ["good", "weak", "no_fix", "good"])
+
+        # Track segments must include color-coded good, weak, and no_fix dropout bridge
+        seg_statuses = [seg["status"] for seg in data["track_segments"]]
+        self.assertIn("good", seg_statuses)
+        self.assertIn("weak", seg_statuses)
+        self.assertIn("no_fix", seg_statuses)
+        self.assertEqual(len(data["weak_markers"]), 1)
+        self.assertEqual(len(data["no_fix_markers"]), 1)
+
+    def test_html_and_csv_downloads(self):
+        self._seed_mixed_track()
+        r_html = self.client.get(
+            "/api/route-report?device_id=tracker-001&format=html&title=Morning+Drive",
+            headers=self.headers,
+        )
+        self.assertEqual(r_html.status_code, 200)
+        self.assertIn("text/html", r_html.content_type)
+        self.assertIn('attachment; filename="tracker-report-tracker-001-', r_html.headers["Content-Disposition"])
+        self.assertIn("3 strong, 2 weak, 2 no fix", r_html.headers["X-Report-Summary"])
+        body = r_html.get_data(as_text=True)
+        self.assertIn("Morning Drive", body)
+        self.assertIn("Path Followed — Colored by Signal Status", body)
+        self.assertIn("<svg", body)
+        self.assertIn('stroke-dasharray="8 6"', body)
+
+        r_csv = self.client.get("/api/route-report?device_id=tracker-001&format=csv", headers=self.headers)
+        self.assertEqual(r_csv.status_code, 200)
+        self.assertIn("text/csv", r_csv.content_type)
+        lines = r_csv.get_data(as_text=True).strip().splitlines()
+        self.assertEqual(len(lines), 8)  # header + 7 readings
+        self.assertIn("status,status_label,reason", lines[0])
+        self.assertTrue(any(",no_fix,No fix," in ln for ln in lines[1:]))
+        self.assertTrue(any(",weak,Weak fix," in ln for ln in lines[1:]))
+
+    def test_all_no_fix_window_handles_safely(self):
+        self._post(dict(device_id="tracker-001", sampled_at="2026-12-09T11:00:00+00:00", gps=dict(fix=False)))
+        r = self.client.get("/api/route-report?device_id=tracker-001&format=html", headers=self.headers)
+        self.assertEqual(r.status_code, 200)
+        body = r.get_data(as_text=True)
+        self.assertIn("No valid GPS coordinates were recorded", body)
+        self.assertIn("No fix", body)
+
+    def test_positions_and_route_history_include_signal_track(self):
+        self._seed_mixed_track()
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        self.assertIn("signal_track", pos)
+        statuses = [item["status"] for item in pos["signal_track"]]
+        self.assertEqual(statuses, ["good", "good", "weak", "weak", "no_fix", "good"])
+        # The two consecutive no_fix samples collapse cleanly into one run with count=2
+        nf = [item for item in pos["signal_track"] if item["status"] == "no_fix"][0]
+        self.assertEqual(nf["count"], 2)
+
+        hist = self.client.get(
+            "/api/route-history?device_id=tracker-001&start=2026-12-09T09:59:00Z&end=2026-12-09T10:05:00Z",
+            headers=self.headers,
+        ).get_json()
+        self.assertIn("signal_track", hist)
+        self.assertEqual([item["status"] for item in hist["signal_track"]], ["good", "good", "weak", "weak", "no_fix", "good"])
+
+
+if __name__ == "__main__":
+    unittest.main()

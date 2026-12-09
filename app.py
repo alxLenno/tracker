@@ -5,11 +5,12 @@ import os
 import math
 import re
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from route_filter import filter_route, distance_m
 from route_data import gps_point, sample_time, gps_signal
+from route_report import build_route_report, build_signal_track, render_report_csv, render_report_html
 from batch_ingest import store_batch, BatchError
 
 from flask import Flask, jsonify, request, render_template, Response
@@ -127,8 +128,9 @@ def create_app(config=None):
                                       online=(now-datetime.fromisoformat(seen)).total_seconds()<contact_window(raw)))
             if approximate is not None:
                 weak_positions.append(approximate)
+        signal_track = build_signal_track(list(reversed(rows)))
         response = jsonify(points=filtered_points, motion=motion, devices=device_status,
-                           weak_positions=weak_positions)
+                           weak_positions=weak_positions, signal_track=signal_track)
         response.headers["Cache-Control"] = "no-store"
         return response
 
@@ -268,12 +270,110 @@ def create_app(config=None):
             point = gps_point(row_id, received_at, json.loads(raw))
             if point is not None:
                 points.append(point)
+        signal_track = build_signal_track(rows[:50000])
         result = jsonify(device_id=device, start=start, end=end, points=filter_route(points),
+                         signal_track=signal_track,
                          truncated=truncated, sample_count=min(len(rows), 50000),
                          latest_sample_at=sample_time(json.loads(latest[1]),latest[0]) if latest and latest[1] else None,
                          last_contact_at=latest[0] if latest else None)
         result.headers["Cache-Control"] = "no-store"
         return result
+
+    @app.get("/api/route-report")
+    def route_report():
+        supplied = request.headers.get("X-API-Key", "")
+        if not app.config["PUBLIC_DEMO"] and not hmac.compare_digest(supplied.encode(), app.config["TRACKER_API_KEY"].encode()):
+            return jsonify(error="Unauthorized"), 401
+        device = request.args.get("device_id", "").strip()
+        if not device:
+            with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+                devs = [r[0] for r in db.execute("SELECT device_id FROM devices ORDER BY device_id").fetchall()]
+            if len(devs) == 1:
+                device = devs[0]
+            else:
+                return jsonify(error="Choose a device"), 400
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device):
+            return jsonify(error="Invalid device_id"), 400
+
+        fmt = request.args.get("format", "html").strip().lower()
+        if fmt not in ("html", "csv", "json"):
+            return jsonify(error="format must be html, csv, or json"), 400
+
+        start_arg = request.args.get("start", "").strip()
+        end_arg = request.args.get("end", "").strip()
+        window = request.args.get("window", "all").strip().lower()
+        start_iso, end_iso = None, None
+        if start_arg or end_arg:
+            try:
+                start_dt = datetime.fromisoformat(start_arg.replace("Z", "+00:00"))
+                end_dt = datetime.fromisoformat(end_arg.replace("Z", "+00:00"))
+                if start_dt.tzinfo is None or end_dt.tzinfo is None or start_dt > end_dt:
+                    raise ValueError()
+            except ValueError:
+                return jsonify(error="Provide a valid start/end time with timezone"), 400
+            start_iso = start_dt.astimezone(timezone.utc).isoformat()
+            end_iso = end_dt.astimezone(timezone.utc).isoformat()
+        elif window == "hour":
+            now_utc = datetime.now(timezone.utc)
+            start_iso = (now_utc - timedelta(hours=1)).isoformat()
+            end_iso = now_utc.isoformat()
+        elif window == "today":
+            now_utc = datetime.now(timezone.utc)
+            start_iso = now_utc.replace(hour=0, minute=0, second=0, microsecond=0).isoformat()
+            end_iso = now_utc.isoformat()
+
+        with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
+            if start_iso and end_iso:
+                rows = db.execute("""SELECT id, received_at, payload FROM readings
+                    WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                    AND julianday(CASE WHEN json_valid(payload) THEN
+                        COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END)
+                        BETWEEN julianday(?) AND julianday(?)
+                    ORDER BY julianday(CASE WHEN json_valid(payload) THEN
+                        COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END), id
+                    LIMIT 50001""", (device, start_iso, end_iso)).fetchall()
+            else:
+                rows = db.execute("""SELECT id, received_at, payload FROM readings
+                    WHERE CASE WHEN json_valid(payload) THEN json_extract(payload,'$.device_id') END = ?
+                    ORDER BY julianday(CASE WHEN json_valid(payload) THEN
+                        COALESCE(json_extract(payload,'$.sampled_at'),received_at) ELSE received_at END), id
+                    LIMIT 50001""", (device,)).fetchall()
+
+        truncated = len(rows) > 50000
+        title = request.args.get("title", "").strip()[:120] or None
+        report = build_route_report(rows[:50000], device, start_iso, end_iso, truncated=truncated, title=title)
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        summary_hdr = (
+            f"{report['summary']['total_samples']} readings "
+            f"({report['summary']['counts']['good']} strong, "
+            f"{report['summary']['counts']['weak']} weak, "
+            f"{report['summary']['counts']['no_fix']} no fix)"
+        )
+        if fmt == "json":
+            resp = jsonify(report)
+            resp.headers["Cache-Control"] = "no-store"
+            return resp
+        if fmt == "csv":
+            body = render_report_csv(report)
+            return Response(
+                body,
+                mimetype="text/csv; charset=utf-8",
+                headers={
+                    "Content-Disposition": f'attachment; filename="tracker-report-{device}-{stamp}.csv"',
+                    "X-Report-Summary": summary_hdr,
+                    "Cache-Control": "no-store",
+                },
+            )
+        body = render_report_html(report)
+        return Response(
+            body,
+            mimetype="text/html; charset=utf-8",
+            headers={
+                "Content-Disposition": f'attachment; filename="tracker-report-{device}-{stamp}.html"',
+                "X-Report-Summary": summary_hdr,
+                "Cache-Control": "no-store",
+            },
+        )
 
     @app.post("/api/tracker/batch")
     def receive_batch():
