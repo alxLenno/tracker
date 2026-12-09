@@ -28,7 +28,7 @@ window.RouteTimeline = {
       if(item.lat==null||item.lon==null)continue;
       const c=[item.lat,item.lon];
       if(pendingDropout){
-        if(pendingDropout.entry){
+        if(pendingDropout.entry&&Math.hypot(pendingDropout.entry[0]-c[0],pendingDropout.entry[1]-c[1])>=0.0002){
           segs.push({status:'no_fix',coords:[pendingDropout.entry,c],count:pendingDropout.count});
           dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],count:pendingDropout.count});
         }

@@ -244,10 +244,11 @@ function buildSignalSegments(items,priorCoord=null){
   const c=[item.lat,item.lon];
   if(pendingDropout){
    if(pendingDropout.entry){
-    segs.push({status:'no_fix',coords:[pendingDropout.entry,c],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
-    dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],endLat:c[0],endLon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
-   }else{
-    dropouts.push({lat:c[0],lon:c[1],endLat:c[0],endLon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+    const moved=Math.hypot(pendingDropout.entry[0]-c[0],pendingDropout.entry[1]-c[1])>=0.0002;
+    if(moved){
+     segs.push({status:'no_fix',coords:[pendingDropout.entry,c],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+     dropouts.push({lat:pendingDropout.entry[0],lon:pendingDropout.entry[1],endLat:c[0],endLon:c[1],count:pendingDropout.count,start_t:pendingDropout.start_t,end_t:pendingDropout.end_t});
+    }
    }
    pendingDropout=null;
    usedPrior=true;
@@ -403,14 +404,13 @@ function draw(){
   const {segs,dropouts}=buildSignalSegments(sigItems,priorCoord);
   for(const seg of segs){
    const c=SIGNAL_COLORS[seg.status]||SIGNAL_COLORS.unknown;
-   if(seg.coords.length===1){
-    L.circleMarker(seg.coords[0],{radius:4,color:c,weight:1.5,fillColor:c,fillOpacity:.85}).addTo(trailGroup);
-   }else{
-    const line=L.polyline(seg.coords,{color:c,weight:seg.status==='no_fix'?3.5:4,opacity:seg.status==='no_fix'?.9:.82,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trailGroup);
-    if(seg.status==='no_fix'){
-     const a=seg.coords[0],b=seg.coords[seg.coords.length-1];
-     line.bindTooltip('No GPS fix: '+a[0].toFixed(5)+', '+a[1].toFixed(5)+' → '+b[0].toFixed(5)+', '+b[1].toFixed(5)+' ('+seg.count+' samples)');
-    }
+   if(seg.coords.length<2)continue;
+   const span=seg.coords.some(pt=>Math.hypot(pt[0]-seg.coords[0][0],pt[1]-seg.coords[0][1])>=0.0001);
+   if(!span)continue;
+   const line=L.polyline(seg.coords,{color:c,weight:seg.status==='no_fix'?3.5:4,opacity:seg.status==='no_fix'?.9:.82,dashArray:seg.status==='no_fix'?'7 7':null}).addTo(trailGroup);
+   if(seg.status==='no_fix'){
+    const a=seg.coords[0],b=seg.coords[seg.coords.length-1];
+    line.bindTooltip('No GPS fix: '+a[0].toFixed(5)+', '+a[1].toFixed(5)+' → '+b[0].toFixed(5)+', '+b[1].toFixed(5)+' ('+seg.count+' samples)');
    }
   }
   const plottedDrops=[];

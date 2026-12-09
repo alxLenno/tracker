@@ -181,6 +181,37 @@ class RouteReportTests(unittest.TestCase):
             self.assertAlmostEqual(lat, -1.26510, places=5)
             self.assertAlmostEqual(lon, 36.81130, places=5)
 
+    def test_stationary_large_weak_bounces_and_no_fix_stay_at_one_location_until_real_motion(self):
+        # Reproduces the stationary desk triangle: 308 m weak bounce + no_fix + 303 m weak bounce + no_fix
+        seq = [
+            ("2026-12-09T10:51:00+00:00", True, -1.26511, 36.81146, 5, 2.0, 0.5, 0.003),
+            ("2026-12-09T10:54:50+00:00", True, -1.26532, 36.81422, 4, 5.6, 1.0, 0.003),  # 308 m weak bounce!
+            ("2026-12-09T10:55:20+00:00", False, None, None, None, None, None, 0.003),
+            ("2026-12-09T11:11:36+00:00", True, -1.26302, 36.81278, 3, 5.4, 1.2, 0.003),  # 303 m weak bounce!
+            ("2026-12-09T11:11:45+00:00", False, None, None, None, None, None, 0.003),
+            ("2026-12-09T11:34:32+00:00", True, -1.26488, 36.81145, 5, 2.1, 0.4, 0.003),
+        ]
+        for ts, fix, lat, lon, sats, hdop, spd, rms in seq:
+            gps = dict(fix=False) if not fix else dict(fix=True, latitude=lat, longitude=lon, satellites=sats, hdop=hdop, speed_kmh=spd)
+            self._post(dict(device_id="tracker-001", sampled_at=ts, gps=gps, imu=dict(rms_movement=rms)))
+        pos = self.client.get("/api/positions", headers=self.headers).get_json()
+        unique_coords = {(i["lat"], i["lon"]) for i in pos["signal_track"] if i["lat"] is not None}
+        # Entire stationary session stays locked to ONE single coordinate — no red triangle!
+        self.assertEqual(len(unique_coords), 1)
+        self.assertEqual(unique_coords, {(-1.26511, 36.81146)})
+
+        # Now simulate real physical motion (IMU rms=0.08 + moving good fixes) -> unlocks cleanly!
+        for k, (ts, lat, lon) in enumerate([
+            ("2026-12-09T11:35:00+00:00", -1.26550, 36.81180),
+            ("2026-12-09T11:35:05+00:00", -1.26590, 36.81210),
+        ]):
+            self._post(dict(device_id="tracker-001", sampled_at=ts,
+                            gps=dict(fix=True, latitude=lat, longitude=lon, satellites=6, hdop=1.5, speed_kmh=15.0),
+                            imu=dict(rms_movement=0.08)))
+        pos2 = self.client.get("/api/positions", headers=self.headers).get_json()
+        moved_coords = [(i["lat"], i["lon"]) for i in pos2["signal_track"] if i["lat"] is not None]
+        self.assertIn((-1.2659, 36.8121), moved_coords)
+
 
 if __name__ == "__main__":
     unittest.main()
