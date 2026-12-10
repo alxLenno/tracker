@@ -8,18 +8,39 @@
 #include "uploader.h"
 #include "batch_protocol.h"
 #include <Arduino.h>
+#include <Preferences.h>
 #include "verified_mqtt_tls.h"
 #include <TinyGsmClient.h>
 #include <PubSubClient.h>
+#include <stdlib.h>
 #include <time.h>
 #include <string.h>
 #include "tracker_config.h"
 #include "tracker_mqtt_ca.h"
+#include "prepaid_balance.h"
 
 static HardwareSerial uart(1);
 QueueHandle_t uploadQueue=nullptr;
 static char expectedAck[192]={};
+static char cfgTopic[160]={};
 static bool acknowledged=false;
+static char balanceCommandTopic[160]={},balanceAckTopic[192]={};
+static char balanceRequestId[33]={},balanceLastId[33]={};
+static bool balanceRequested=false,balanceAcknowledged=false;
+static String balanceResult;
+
+static volatile uint32_t activeIntervalMs=UPLOAD_INTERVAL_MS;
+
+uint32_t getUploadIntervalMs(){return activeIntervalMs;}
+void setUploadIntervalMs(uint32_t ms){
+  if(ms<MIN_UPLOAD_INTERVAL_MS)ms=MIN_UPLOAD_INTERVAL_MS;
+  if(ms>MAX_UPLOAD_INTERVAL_MS)ms=MAX_UPLOAD_INTERVAL_MS;
+  if(ms==activeIntervalMs)return;
+  activeIntervalMs=ms;
+  Preferences prefs;
+  if(prefs.begin("trk-cfg",false)){prefs.putULong("interval_ms",ms);prefs.end();}
+  Serial.printf("[MQTT] Transmit interval updated to %lu ms.\n",(unsigned long)ms);
+}
 
 class CountingClient : public TinyGsmClient {
  public:
@@ -36,7 +57,22 @@ class CountingClient : public TinyGsmClient {
 };
 
 static void receiveAck(char *topic,uint8_t *body,unsigned length){
-  if(strcmp(topic,expectedAck)==0 && length==2 && body[0]=='o' && body[1]=='k')acknowledged=true;
+  if(strcmp(topic,balanceAckTopic)==0&&length==2&&body[0]=='o'&&body[1]=='k'){balanceAcknowledged=true;return;}
+  if(strcmp(topic,balanceCommandTopic)==0&&length==36&&memcmp(body,"bal:",4)==0){
+    for(unsigned i=4;i<36;++i)if(!((body[i]>='0'&&body[i]<='9')||(body[i]>='a'&&body[i]<='f')))return;
+    char id[33]={};memcpy(id,body+4,32);
+    if(balanceRequested||balanceResult.length()||strcmp(id,balanceLastId)==0)return;
+    memcpy(balanceRequestId,id,33);balanceRequested=true;return;
+  }
+
+  if(strcmp(topic,expectedAck)==0 && length==2 && body[0]=='o' && body[1]=='k'){acknowledged=true;return;}
+  if(strcmp(topic,cfgTopic)==0 && length>4 && length<24 && memcmp(body,"cfg:",4)==0){
+    char buf[24]={};memcpy(buf,body+4,length-4);
+    char *end=nullptr;unsigned long ms=strtoul(buf,&end,10);
+    if(end!=buf && *end=='\0' && ms>=MIN_UPLOAD_INTERVAL_MS && ms<=MAX_UPLOAD_INTERVAL_MS){
+      setUploadIntervalMs(static_cast<uint32_t>(ms));
+    }
+  }
 }
 static void detectBaud(){
   for(uint32_t rate:{9600UL,115200UL,19200UL,38400UL,57600UL,4800UL}){
@@ -54,6 +90,22 @@ static void detectBaud(){
   }
   uart.updateBaudRate(9600);Serial.println("[MODEM] No AT response; check modem power and UART wiring.");
 }
+// Keep initialization stages visible without logging SIM/APN/MQTT secrets.
+static bool initializeModem(TinyGsm &modem){
+  Serial.println("[MODEM] Init: checking AT response.");
+  if(!modem.testAT()){Serial.println("[MODEM] Init failed: no valid AT response.");return false;}
+  Serial.println("[MODEM] AT response OK; disabling echo.");
+  modem.sendAT("E0");
+  if(modem.waitResponse()!=1){Serial.println("[MODEM] Init failed: ATE0 not acknowledged.");return false;}
+  modem.sendAT("+CMEE=2");modem.waitResponse();
+  Serial.println("[MODEM] Init: enabling network time updates.");
+  modem.sendAT("+CLTS=1");
+  if(modem.waitResponse(10000L)!=1){Serial.println("[MODEM] Init failed: AT+CLTS=1 not acknowledged.");return false;}
+  modem.sendAT("+CBATCHK=1");modem.waitResponse();
+  const SimStatus status=modem.getSimStatus();
+  Serial.printf("[MODEM] SIM status=%d (ready=%d, locked=%d).\n",int(status),int(SIM_READY),int(SIM_LOCKED));
+  return status==SIM_READY||status==SIM_LOCKED;
+}
 static bool clockEpoch(TinyGsm &modem,const CompactSample &sample,uint32_t &epoch){
   if(sample.epoch>=1735689600UL){epoch=sample.epoch+uint32_t(millis()-sample.capturedAt)/1000;return true;}
   int y,mo,d,h,mi,s;float offset;
@@ -62,6 +114,8 @@ static bool clockEpoch(TinyGsm &modem,const CompactSample &sample,uint32_t &epoc
   epoch=uint32_t(mktime(&time)-time_t(offset*3600));return true;
 }
 static void mqttTask(void *){
+  constexpr unsigned MAX_MQTT_RECORDS=20;
+  constexpr uint32_t ACK_RETRY_MS=15000;
   TinyGsm modem(uart);CountingClient tcp(modem);VerifiedMQTTTLS tls;
   tls.setClient(&tcp);tls.setCACert(TRACKER_MQTT_CA);tls.setTimeout(10);tls.setHandshakeTimeout(90);tls.setSessionTimeout(600);tls.setBufferSizes(16384,1024);
   PubSubClient mqtt(tls);mqtt.setServer(TRACKER_MQTT_HOST,TRACKER_MQTT_PORT);
@@ -71,15 +125,25 @@ static void mqttTask(void *){
   unsigned count=0,frozen=0;uint32_t sequence=0,lastConnect=0,lastPublish=0,session=0;
   uint32_t exchangeTx=0,exchangeRx=0,clockBase=0,clockAt=0;
   bool initialized=false,triedConnect=false,published=false;
+  uint32_t balanceLastPublish=0;
   char bootId[17],batchId[40],publishTopic[192],subscription[160];
   snprintf(bootId,sizeof(bootId),"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
   snprintf(subscription,sizeof(subscription),"t/%s/a/+",TRACKER_DEVICE_ID);
   detectBaud();
   for(;;){
     Position p;
-    if(xQueueReceive(uploadQueue,&p,pdMS_TO_TICKS(50))==pdTRUE){
-      if(count<BATCH_CAPACITY)pending[count++]=compactSample(p);else Serial.println("[MQTT] Backlog full; newest sample dropped.");
-      if(p.epoch>=1735689600UL){clockBase=p.epoch+uint32_t(millis()-p.capturedAt)/1000;clockAt=millis();}
+    if(xQueueReceive(uploadQueue,&p,pdMS_TO_TICKS(20))==pdTRUE){
+      do{
+        if(count<BATCH_CAPACITY){
+          pending[count++]=compactSample(p);
+        }else if(frozen<count){
+          memmove(pending+frozen,pending+frozen+1,(count-frozen-1)*sizeof(CompactSample));
+          pending[count-1]=compactSample(p);
+        }else{
+          Serial.println("[MQTT] Backlog full; newest sample dropped.");
+        }
+        if(p.epoch>=1735689600UL){clockBase=p.epoch+uint32_t(millis()-p.capturedAt)/1000;clockAt=millis();}
+      }while(xQueueReceive(uploadQueue,&p,0)==pdTRUE);
     }
     if(mqtt.connected())mqtt.loop();
     if(acknowledged&&frozen){
@@ -87,19 +151,39 @@ static void mqttTask(void *){
                     (unsigned long)(tcp.tx-exchangeTx),(unsigned long)(tcp.rx-exchangeRx),(unsigned long)session);
       memmove(pending,pending+frozen,(count-frozen)*sizeof(CompactSample));count-=frozen;frozen=0;
       acknowledged=false;expectedAck[0]=0;
+      if(count>0)published=false; // Immediately drain remaining backlog in small chunks.
     }
-    if(!count)continue;
+
+    if(balanceAcknowledged){
+      balanceAcknowledged=false;balanceResult="";balanceLastPublish=0;
+      Serial.println("[BALANCE] Result acknowledged by cloud storage.");
+    }
+    if(balanceRequested&&mqtt.connected()&&!frozen){
+      balanceRequested=false;
+      balanceResult=prepaidQuery(modem);
+      memcpy(balanceLastId,balanceRequestId,33);
+      snprintf(balanceAckTopic,sizeof(balanceAckTopic),"t/%s/a/bal-%s",TRACKER_DEVICE_ID,balanceLastId);
+      balanceLastPublish=0;
+    }
+    if(balanceResult.length()&&mqtt.connected()&&(!balanceLastPublish||uint32_t(millis()-balanceLastPublish)>=15000)){
+      char resultTopic[192];snprintf(resultTopic,sizeof(resultTopic),"t/%s/b/%s",TRACKER_DEVICE_ID,balanceLastId);
+      mqtt.publish(resultTopic,balanceResult.c_str(),false);balanceLastPublish=millis();
+    }
     const uint32_t now=millis();
     if(!mqtt.connected()){
       if(triedConnect&&uint32_t(now-lastConnect)<30000)continue;
       triedConnect=true;lastConnect=now;tls.stop();
       if(!initialized){
-        if(!modem.init()){Serial.println("[MQTT] Modem init failed; retry in 30 seconds.");continue;}
+        if(!initializeModem(modem)){Serial.println("[MQTT] Modem init failed; retry in 30 seconds.");detectBaud();continue;}
         if(strlen(TRACKER_SIM_PIN))modem.simUnlock(TRACKER_SIM_PIN);
         initialized=true;
       }
+      Serial.println("[MODEM] Checking cellular registration.");
       if(!modem.isNetworkConnected()&&!modem.waitForNetwork(60000L)){Serial.println("[MQTT] Waiting for cellular registration.");continue;}
+      Serial.println("[MODEM] Cellular registered; checking GPRS data connection.");
       if(!modem.isGprsConnected()&&!modem.gprsConnect(TRACKER_APN,TRACKER_APN_USER,TRACKER_APN_PASSWORD)){Serial.println("[MQTT] GPRS connection failed.");continue;}
+      Serial.println("[MODEM] GPRS data connected.");
+      if(!count)continue; // Network setup can run before the first scheduled sample.
       if(!clockEpoch(modem,pending[count-1],clockBase)){Serial.println("[MQTT] Valid clock required for verified TLS.");continue;}
       clockAt=millis();tls.setX509Time(clockBase);
       const uint32_t beforeTx=tcp.tx,beforeRx=tcp.rx;
@@ -113,33 +197,46 @@ static void mqttTask(void *){
                     (unsigned long)(tcp.tx-beforeTx),(unsigned long)(tcp.rx-beforeRx));
       published=false;
     }
-    if(published&&uint32_t(millis()-lastPublish)<UPLOAD_INTERVAL_MS)continue;
+    if(!count)continue;
+    const uint32_t intervalMs=getUploadIntervalMs();
+    const uint32_t waitMs=frozen?(intervalMs>ACK_RETRY_MS?intervalMs:ACK_RETRY_MS):intervalMs;
+    if(published&&uint32_t(millis()-lastPublish)<waitMs)continue;
     if(!frozen){
-      frozen=count;memcpy(packet,"TRK1",4);put16(packet+4,frozen);
+      frozen=count<MAX_MQTT_RECORDS?count:MAX_MQTT_RECORDS;
+      memcpy(packet,"TRK1",4);put16(packet+4,frozen);
       uint32_t previous=0;bool valid=true;
       const uint32_t currentEpoch=clockBase+uint32_t(millis()-clockAt)/1000;
       for(unsigned i=0;i<frozen;++i){
         const uint32_t epoch=pending[i].epoch?pending[i].epoch:currentEpoch-uint32_t(millis()-pending[i].capturedAt)/1000;
-        if(epoch<1735689600UL||epoch>currentEpoch+300||epoch<=previous){valid=false;break;}
+        if(epoch<1735689600UL||epoch>currentEpoch+300||epoch<previous){valid=false;break;}
         encodeRecord(packet+6+20*i,pending[i],epoch);previous=epoch;
       }
       if(!valid){frozen=0;Serial.println("[MQTT] Invalid sample clock; retaining backlog.");continue;}
       snprintf(batchId,sizeof(batchId),"%s-%lu",bootId,(unsigned long)++sequence);
-      snprintf(publishTopic,sizeof(publishTopic),"t/%s/u/%lu/%s",TRACKER_DEVICE_ID,(unsigned long)(UPLOAD_INTERVAL_MS/1000),batchId);
+      snprintf(publishTopic,sizeof(publishTopic),"t/%s/u/60/%s",TRACKER_DEVICE_ID,batchId);
       snprintf(expectedAck,sizeof(expectedAck),"t/%s/a/%s",TRACKER_DEVICE_ID,batchId);
     }
-    exchangeTx=tcp.tx;exchangeRx=tcp.rx;lastPublish=millis();published=true;acknowledged=false;
-    if(mqtt.publish(publishTopic,packet,6+20*frozen,false))
-      Serial.printf("[MQTT] Published %u records (%u payload bytes); waiting for storage acknowledgement.\n",frozen,6+20*frozen);
+    exchangeTx=tcp.tx;exchangeRx=tcp.rx;acknowledged=false;
+    const bool ok=mqtt.publish(publishTopic,packet,6+20*frozen,false);
+    lastPublish=millis();published=true;
+    if(ok)Serial.printf("[MQTT] Published %u records (%u payload bytes); waiting for storage acknowledgement.\n",frozen,6+20*frozen);
     else Serial.println("[MQTT] Publish failed; retaining batch for retry.");
   }
 }
 void uploaderInit(){
+  Preferences prefs;
+  if(prefs.begin("trk-cfg",true)){
+    const uint32_t saved=prefs.getULong("interval_ms",UPLOAD_INTERVAL_MS);
+    prefs.end();
+    if(saved>=MIN_UPLOAD_INTERVAL_MS&&saved<=MAX_UPLOAD_INTERVAL_MS)activeIntervalMs=saved;
+  }
+  snprintf(cfgTopic,sizeof(cfgTopic),"t/%s/a/cfg",TRACKER_DEVICE_ID);
+  snprintf(balanceCommandTopic,sizeof(balanceCommandTopic),"t/%s/a/balance",TRACKER_DEVICE_ID);
   uart.setRxBufferSize(8192);uart.begin(9600,SERIAL_8N1,14,13);
-  uploadQueue=xQueueCreate(8,sizeof(Position));
+  uploadQueue=xQueueCreate(256,sizeof(Position));
   if(!uploadQueue||xTaskCreate(mqttTask,"tracker-mqtt",24576,nullptr,0,nullptr)!=pdPASS){
     Serial.println("[MQTT] Task allocation failed.");while(true)delay(1000);
   }
-  Serial.println("[MQTT] Three-minute compact reports over persistent verified TLS; daily cap disabled.");
+  Serial.printf("[MQTT] Compact reports every %lu ms over persistent verified TLS; server-configurable (100..60000 ms).\n",(unsigned long)activeIntervalMs);
 }
 #endif

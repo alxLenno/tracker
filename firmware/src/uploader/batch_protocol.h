@@ -4,7 +4,7 @@
 #include "uploader.h"
 
 constexpr unsigned BATCH_CAPACITY = 360;
-constexpr uint32_t BATCH_INTERVAL_MS = 180000UL;
+constexpr uint32_t BATCH_INTERVAL_MS = UPLOAD_INTERVAL_MS;
 constexpr unsigned MAX_EXCHANGE_BYTES = 16000;
 constexpr unsigned DAILY_TCP_BYTES = 90000;
 constexpr unsigned DAILY_ATTEMPTS = 1440;

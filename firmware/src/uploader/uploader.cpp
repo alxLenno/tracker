@@ -12,6 +12,7 @@
 #include <ESP_SSLClient.h>
 #include <TinyGsmClient.h>
 #include <time.h>
+#include <stdlib.h>
 #include <string.h>
 #include "../../include/tracker_ca.h"
 #include "../../include/tracker_config.h"
@@ -19,6 +20,18 @@
 static HardwareSerial GSM(1);
 QueueHandle_t uploadQueue = nullptr;
 constexpr char HOST[] = "tracker-production-87a1f764.up.railway.app";
+static volatile uint32_t activeIntervalMs = UPLOAD_INTERVAL_MS;
+
+uint32_t getUploadIntervalMs() { return activeIntervalMs; }
+void setUploadIntervalMs(uint32_t ms) {
+  if (ms < MIN_UPLOAD_INTERVAL_MS) ms = MIN_UPLOAD_INTERVAL_MS;
+  if (ms > MAX_UPLOAD_INTERVAL_MS) ms = MAX_UPLOAD_INTERVAL_MS;
+  if (ms == activeIntervalMs) return;
+  activeIntervalMs = ms;
+  Preferences prefs;
+  if (prefs.begin("trk-cfg", false)) { prefs.putULong("interval_ms", ms); prefs.end(); }
+  Serial.printf("[UPLOAD] Transmit interval updated to %lu ms.\n", (unsigned long)ms);
+}
 
 // Counts encrypted TCP bytes, including the TLS handshake. Carrier IP headers,
 // retransmissions and billing rounding are not visible through this interface.
@@ -136,8 +149,9 @@ static void uploadTask(void *) {
       else Serial.println("[DATA] Six-hour RAM backlog full; newest sample dropped.");
     }
     const uint32_t now=millis();
-    if (!count || (!attempted && now<60000UL) ||
-        (attempted && uint32_t(now-lastAttempt)<BATCH_INTERVAL_MS)) continue;
+    const uint32_t intervalMs=getUploadIntervalMs();
+    if (!count || (!attempted && now<intervalMs) ||
+        (attempted && uint32_t(now-lastAttempt)<intervalMs)) continue;
     attempted=true; lastAttempt=now;
     if (!initialized) {
       if (!modem.init()) { Serial.println("[UPLOAD] Modem unavailable; retrying at the configured upload interval."); continue; }
@@ -166,7 +180,7 @@ static void uploadTask(void *) {
         for (unsigned i=0;i<frozen;++i) {
           uint32_t sampleEpoch=pending[i].epoch;
           if (!sampleEpoch) sampleEpoch=epoch-uint32_t(millis()-pending[i].capturedAt)/1000;
-          if (sampleEpoch<1735689600UL || sampleEpoch>epoch+300 || sampleEpoch<=previous) { valid=false; break; }
+          if (sampleEpoch<1735689600UL || sampleEpoch>epoch+300 || sampleEpoch<previous) { valid=false; break; }
           encodeRecord(packet+6+20*i,pending[i],sampleEpoch); previous=sampleEpoch;
         }
         if (!valid) { frozen=0; Serial.println("[UPLOAD] Invalid sample clock; batch retained for inspection."); break; }
@@ -194,10 +208,20 @@ static void uploadTask(void *) {
       acknowledged=status.startsWith("HTTP/1.1 201") || status.startsWith("HTTP/1.0 201") ||
                    status.startsWith("HTTP/1.1 204") || status.startsWith("HTTP/1.0 204");
       Serial.printf("[UPLOAD] %s; records=%u payload=%u bytes.\n",status.c_str(),frozen,bodyBytes);
-      // Drain the small acknowledgement headers so traffic metering includes them.
+      // Read response headers (also parses X-Transmit-Interval-Ms from server).
+      String hdrLine;
       const uint32_t drainStarted=millis();
-      while (uint32_t(millis()-drainStarted)<3000 && https.connected()) {
-        while (https.available()) https.read();
+      while (uint32_t(millis()-drainStarted)<3000 && (https.connected() || https.available())) {
+        while (https.available()) {
+          const int ch=https.read();
+          if (ch=='\n') {
+            if (hdrLine.startsWith("X-Transmit-Interval-Ms:") || hdrLine.startsWith("x-transmit-interval-ms:")) {
+              const long ms=hdrLine.substring(23).toInt();
+              if (ms>=MIN_UPLOAD_INTERVAL_MS && ms<=MAX_UPLOAD_INTERVAL_MS) setUploadIntervalMs(static_cast<uint32_t>(ms));
+            }
+            hdrLine="";
+          } else if (ch>=0 && ch!='\r' && hdrLine.length()<160) hdrLine+=char(ch);
+        }
         vTaskDelay(pdMS_TO_TICKS(10));
       }
     } while (false);
@@ -215,13 +239,19 @@ static void uploadTask(void *) {
 }
 
 void uploaderInit() {
+  Preferences prefs;
+  if (prefs.begin("trk-cfg", true)) {
+    const uint32_t saved = prefs.getULong("interval_ms", UPLOAD_INTERVAL_MS);
+    prefs.end();
+    if (saved >= MIN_UPLOAD_INTERVAL_MS && saved <= MAX_UPLOAD_INTERVAL_MS) activeIntervalMs = saved;
+  }
   GSM.setRxBufferSize(8192);
   GSM.begin(9600,SERIAL_8N1,14,13);
   uploadQueue=xQueueCreate(8,sizeof(Position));
   if (!uploadQueue || xTaskCreate(uploadTask,"tracker-batch",24576,nullptr,0,nullptr)!=pdPASS) {
     Serial.println("[UPLOAD] Batch task allocation failed."); while(true) delay(1000);
   }
-  Serial.printf("[DATA] 20-byte minute samples; upload every %lu seconds; daily data limit %s.\n",(unsigned long)(BATCH_INTERVAL_MS/1000),ENFORCE_DAILY_LIMITS?"enabled":"disabled");
+  Serial.printf("[DATA] 20-byte samples; upload every %lu ms; daily data limit %s.\n",(unsigned long)activeIntervalMs,ENFORCE_DAILY_LIMITS?"enabled":"disabled");
 }
 
 #endif

@@ -484,6 +484,9 @@ def create_app(config=None):
     def too_large(error):
         return jsonify(error="Payload exceeds 64 KiB"), 413
 
+    from prepaid_balance import register_balance
+    register_balance(app)
+
     if os.environ.get("MQTT_INGEST_ENABLED", "0") == "1" and not app.config.get("TESTING"):
         from mqtt_bridge import MQTTBridge
         bridge = MQTTBridge(app.config["DATABASE"], app.logger)

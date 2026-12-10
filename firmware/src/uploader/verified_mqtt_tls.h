@@ -1,13 +1,19 @@
 #pragma once
 #include <ESP_SSLClient.h>
+#include <string.h>
 
-// ESP_SSLClient's generic connect() uses a known-secure-port list. Railway's
-// arbitrary TCP proxy port must always use connectSSL(), including calls made
-// indirectly by PubSubClient. Never send MQTT credentials over a plain socket.
+// Establish TCP with a stored hostname, then require verified TLS before MQTT
+// writes. connectSSL(host,port) in ESP_SSLClient 3.1.3 ignores its arguments:
+// connect(host,port) must run first to initialize the destination for upgrades.
 class VerifiedMQTTTLS final : public ESP_SSLClient {
  public:
   int connect(const char *host, uint16_t port) override {
-    if(!host || !host[0] || !ESP_SSLClient::connectSSL(host,port))return 0;
+    // ESP_SSLClient stores the hostname in a fixed 64-byte buffer.
+    if(!host || !host[0] || strlen(host)>=64)return 0;
+    if(!ESP_SSLClient::connect(host,port)){stop();return 0;}
+    // Standard secure ports may already have completed TLS in connect().
+    // Custom proxy ports need an explicit upgrade of the established TCP link.
+    if(!isSecure() && !ESP_SSLClient::connectSSL()){stop();return 0;}
     if(!isSecure()){stop();return 0;}
     return 1;
   }

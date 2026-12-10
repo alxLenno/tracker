@@ -82,8 +82,18 @@ images containing private firmware configuration.
 
 Railway's public proxy uses an assigned TCP port rather than necessarily 8883.
 ESP_SSLClient auto-detects only a fixed list of standard secure ports. The
-`VerifiedMQTTTLS` adapter therefore calls `connectSSL()` explicitly for every
-hostname connection, rejects plaintext writes and numeric-IP fallback, and
-flushes complete MQTT packets before waiting for replies. A native regression
-test checks this contract at a nonstandard port. The TLS idle-session timeout is
-longer than the MQTT keepalive so three-minute reporting can reuse the session.
+`VerifiedMQTTTLS` adapter first calls `connect(host, port)` to establish the
+transport and initialize ESP_SSLClient's stored hostname and port. On custom
+ports it then upgrades that connection with `connectSSL()`. In ESP_SSLClient
+3.1.3, `connectSSL(host, port)` ignores both arguments and cannot initialize a new
+destination by itself. The adapter rejects writes until TLS is active, rejects
+numeric-IP fallback and overlong hostnames, and flushes MQTT packets before
+waiting for replies. The regression test models this stored-destination behavior
+and verifies that failed handshakes cannot send MQTT payloads or credentials.
+
+Cellular initialization begins at startup rather than waiting for the first
+sample, and logs AT, echo setup, network-clock setup, SIM readiness, registration
+and GPRS stages without printing credentials. The current test configuration
+samples and uploads every 60 seconds; `BATCH_INTERVAL_MS` follows
+`UPLOAD_INTERVAL_MS` so HTTP and MQTT use the same reporting interval. The broker
+and backend accept both 60-second tests and 180-second reporting.

@@ -124,6 +124,15 @@
 <button id="fit" class="secondary">Fit all positions</button>
 <label class="check"><input id="follow" type="checkbox" checked> Follow selected device</label>
 <div class="metric"><small>Devices in history</small><strong id="count">—</strong></div>
+<section class="route-recorder" aria-label="Prepaid balance">
+<h2>Prepaid SIM balance</h2>
+<p>Read-only operator queries. A failed check means unknown, not zero.</p>
+<button type="button" id="balance-check">Check balance now</button>
+<p id="balance-status" role="status" aria-live="polite">Select a device to check its prepaid balance.</p>
+<dl id="balance-values"></dl>
+<details><summary>Operator replies</summary><pre id="balance-replies" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre></details>
+<p id="balance-previous"></p>
+</section>
 <section class="route-recorder" aria-label="Transmission interval">
 <h2>Transmission interval</h2>
 <label for="interval-preset">Preset (100 ms – 1 min)</label>
@@ -538,4 +547,5 @@ $('report-html').onclick=()=>downloadReport('html');
 $('report-csv').onclick=()=>downloadReport('csv');
 if(publicDemo)refresh();
 setInterval(()=>{if(!connected)return;draw();if(lastSync&&Date.now()-lastSync>15000)$('status').textContent='Connection interrupted · showing last received data. Retrying…';},5000);
-</script></body></html>
+</script><script src="/static/prepaid_balance.js"></script>
+</body></html>

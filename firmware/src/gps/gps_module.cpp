@@ -32,7 +32,7 @@ void gpsPoll() {
 void queuePosition() {
   static uint32_t lastUpload = 0;
   const uint32_t  now        = millis();
-  if (now - lastUpload < UPLOAD_INTERVAL_MS) return;
+  if (now - lastUpload < getUploadIntervalMs()) return;
 
   // ── GPS fields ────────────────────────────────────────────────────────
   const bool fix =
@@ -103,7 +103,7 @@ void queuePosition() {
   point.mpuSamples    = imu.samples;
 
   if (xQueueSend(uploadQueue, &point, 0) != pdTRUE)
-    Serial.println("[DATA] Sample queue full; one minute sample dropped.");
+    Serial.println("[DATA] Sample queue full; sample dropped.");
   lastUpload = now;
 }
 

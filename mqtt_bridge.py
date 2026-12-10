@@ -9,6 +9,7 @@ import ssl
 from datetime import datetime, timezone
 
 from batch_ingest import BatchError, store_batch
+from prepaid_balance import store_result, pending_check
 
 TOPIC = re.compile(r't/([A-Za-z0-9_-]{1,128})/u/(60|180|10800)/([A-Za-z0-9_-]{1,80})')
 
@@ -25,6 +26,7 @@ class MQTTBridge:
         self.connected = not reason_code.is_failure
         if self.connected:
             client.subscribe('t/+/u/+/+', qos=1)
+            client.subscribe('t/+/b/+', qos=1)
             self.logger.info('MQTT subscriber connected')
         else:
             self.logger.warning('MQTT subscriber connection rejected: %s', reason_code)
@@ -38,6 +40,18 @@ class MQTTBridge:
         self.logger.warning('MQTT subscriber disconnected; reconnecting automatically')
 
     def on_message(self, client, userdata, message):
+        balance = re.fullmatch(r't/([A-Za-z0-9_-]{1,128})/b/([a-f0-9]{32})', message.topic)
+        if balance:
+            if message.retain:
+                return
+            device, rid = balance.groups()
+            try:
+                store_result(self.database, device, rid, message.payload)
+            except (ValueError, UnicodeError, sqlite3.Error):
+                self.logger.warning('Balance result rejected; no acknowledgement sent')
+                return
+            client.publish('t/'+device+'/a/bal-'+rid, b'ok', qos=1, retain=False)
+            return
         match = TOPIC.fullmatch(message.topic)
         if match is None or message.retain:
             self.logger.warning('MQTT message ignored: unexpected topic or retained payload')
@@ -53,9 +67,21 @@ class MQTTBridge:
             return
         self.last_received_at = datetime.now(timezone.utc).isoformat()
         client.publish('t/'+device+'/a/'+batch_id, b'ok', qos=1, retain=False)
+        self._push_pending_balance(client, device)
         interval_ms = self._configured_interval_ms(device)
         if interval_ms is not None:
             client.publish('t/'+device+'/a/cfg', f'cfg:{interval_ms}'.encode('ascii'), qos=1, retain=False)
+
+    def _push_pending_balance(self, client, device):
+        rid = pending_check(self.database, device)
+        if rid:
+            client.publish('t/'+device+'/a/balance', ('bal:'+rid).encode('ascii'), qos=1, retain=False)
+
+    def publish_balance_check(self, device, request_id):
+        if not self.client or not self.connected:
+            return False
+        info = self.client.publish('t/'+device+'/a/balance', ('bal:'+request_id).encode('ascii'), qos=1, retain=False)
+        return getattr(info, 'rc', 0) == 0
 
     def _configured_interval_ms(self, device):
         try:

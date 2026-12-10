@@ -36,9 +36,14 @@ struct Position {
 extern QueueHandle_t uploadQueue;
 
 // ── Shared timing constants ───────────────────────────────────────────────
-constexpr uint32_t MAX_FIX_AGE_MS     = 5000;
-constexpr uint32_t UPLOAD_INTERVAL_MS = 180000;
-constexpr uint32_t MAX_UPLOAD_AGE_MS  = 60000;
+constexpr uint32_t MAX_FIX_AGE_MS         = 5000;
+constexpr uint32_t UPLOAD_INTERVAL_MS     = 60000;
+constexpr uint32_t MIN_UPLOAD_INTERVAL_MS = 100;
+constexpr uint32_t MAX_UPLOAD_INTERVAL_MS = 60000;
+constexpr uint32_t MAX_UPLOAD_AGE_MS      = 60000;
+
+uint32_t getUploadIntervalMs();
+void setUploadIntervalMs(uint32_t ms);
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 // Creates the FreeRTOS queue and spawns the upload task.
