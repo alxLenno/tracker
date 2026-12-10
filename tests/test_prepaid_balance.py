@@ -37,6 +37,13 @@ class BalanceTest(unittest.TestCase):
         text='Balance Ksh 12.50';n=sum(ord(c)<<(7*i) for i,c in enumerate(text));raw=n.to_bytes((len(text)*7+7)//8,'little')
         self.assertEqual(decode_reply(raw.hex(),15),text)
         self.assertEqual(decode_reply('004b00730068',72),'Ksh')
+    def test_plain_modem_text_and_multiline_response(self):
+        raw=result();text='Your data balance is 12 MB.\nExpires tomorrow.'
+        raw['data']={'status':'response','session':0,'dcs':15,'encoding':'modem-text','hex':text.encode().hex()}
+        parsed=normalize_result(raw)['data']
+        self.assertTrue(parsed['confirmed']);self.assertEqual(parsed['amounts'][0]['value'],12)
+        self.assertIn('\n',parsed['text'])
+
     def test_pending_cooldown_and_no_fabricated_balance(self):
         self.request();self.assertEqual(self.client.get('/api/balance').json['latest']['status'],'requested')
         self.assertIsNone(self.client.get('/api/balance').json['latest']['result'])

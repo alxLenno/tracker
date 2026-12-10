@@ -52,7 +52,12 @@ def normalize_result(raw):
             if type(value.get('dcs')) is not int or type(value.get('session')) is not int:
                 raise ValueError('Invalid response metadata')
             try:
-                reply = decode_reply(text, value['dcs'])
+                if value.get('encoding', 'hex') == 'modem-text':
+                    reply = bytes.fromhex(text).decode('utf-8', errors='replace')
+                elif value.get('encoding', 'hex') == 'hex':
+                    reply = decode_reply(text, value['dcs'])
+                else:
+                    raise ValueError('Unsupported encoding')
             except (ValueError, UnicodeError):
                 item['status'] = 'unsupported_encoding'
                 result[kind] = item
