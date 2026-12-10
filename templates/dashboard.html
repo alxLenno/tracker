@@ -112,6 +112,14 @@
 .live-meta{color:var(--muted);margin-left:auto}
 .live-json{margin:0;padding:12px;background:#0a0f13;border-top:1px solid #26333c;font:12px/1.5 ui-monospace,monospace;color:#b9d8c9;overflow:auto;max-height:240px}
 </style>
+<style>
+.view-tabs{overflow-x:auto;flex-shrink:0}
+#sim-panel{flex:1;min-height:0;overflow:auto;padding:28px}#sim-panel[hidden]{display:none}
+.sim-balance{max-width:780px}.sim-balance h2{font-size:28px;margin:0 0 12px}.sim-balance p{color:var(--muted);line-height:1.7}
+#balance-check{width:auto;min-width:190px;margin:14px 0}#balance-values{display:grid;grid-template-columns:minmax(100px,140px) 1fr;gap:16px 20px;margin:28px 0}
+#balance-values dt{color:var(--muted)}#balance-values dd{margin:0;font-weight:600;overflow-wrap:anywhere}.sim-balance details{border-top:1px solid var(--line);padding-top:18px}
+@media(max-width:760px){.view-tabs{gap:6px;padding:12px}.view-tabs button{min-width:65px;padding:10px 8px;font-size:13px}#sim-panel{padding:20px}.sim-balance h2{font-size:24px}}
+</style>
 </head>
 <body>
 <header><div class="brand"><span class="brand-symbol" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="3"/><path d="M12 1v4m0 14v4M1 12h4m14 0h4"/></svg></span><h1>Tracker</h1><span class="brand-caption">Location workspace</span></div><div class="header-meta"><span class="refresh-label"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5"/><path d="M6 7a7 7 0 0 1 12-1l2 3M4 15l2 3a7 7 0 0 0 12-1"/></svg>Checks every 1s</span><span class="workspace-label">GPS TELEMETRY</span></div></header>
@@ -124,15 +132,7 @@
 <button id="fit" class="secondary">Fit all positions</button>
 <label class="check"><input id="follow" type="checkbox" checked> Follow selected device</label>
 <div class="metric"><small>Devices in history</small><strong id="count">—</strong></div>
-<section class="route-recorder" aria-label="Prepaid balance">
-<h2>Prepaid SIM balance</h2>
-<p>Read-only operator queries. A failed check means unknown, not zero.</p>
-<button type="button" id="balance-check">Check balance now</button>
-<p id="balance-status" role="status" aria-live="polite">Select a device to check its prepaid balance.</p>
-<dl id="balance-values"></dl>
-<details><summary>Operator replies</summary><pre id="balance-replies" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre></details>
-<p id="balance-previous"></p>
-</section>
+
 <section class="route-recorder" aria-label="Transmission interval">
 <h2>Transmission interval</h2>
 <label for="interval-preset">Preset (100 ms – 1 min)</label>
@@ -183,10 +183,19 @@
 {% if not public_demo %}<button id="disconnect" class="secondary">Disconnect</button>{% endif %}
 <footer>Green markers show accepted positions; amber markers show approximate weak-signal fixes. Routes filter poor GPS fixes and stationary drift, and break at long gaps or implausible jumps. History covers up to 5,000 recent stored readings. Raw data is preserved. The tracker samples and uploads every minute; cellular delays can affect arrival times.</footer>
 </aside><section class="views" aria-label="Tracker views">
-<div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button><button type="button" id="live-tab" role="tab" aria-selected="false" aria-controls="live-panel" tabindex="-1">Live Feed</button></div>
+<div class="view-tabs" role="tablist" aria-label="Tracker view"><button type="button" id="map-tab" role="tab" aria-selected="true" aria-controls="map-panel">Map</button><button type="button" id="motion-tab" role="tab" aria-selected="false" aria-controls="motion-panel" tabindex="-1">Motion</button><button type="button" id="live-tab" role="tab" aria-selected="false" aria-controls="live-panel" tabindex="-1">Live Feed</button><button type="button" id="sim-tab" role="tab" aria-selected="false" aria-controls="sim-panel" tabindex="-1">SIM Status</button></div>
 <div id="map-panel" role="tabpanel" aria-labelledby="map-tab"><div id="map" aria-label="Tracker location map"></div></div>
 <div id="motion-panel" role="tabpanel" aria-labelledby="motion-tab" hidden><h2>Device motion</h2><p class="intro">Movement intensity and peak acceleration from your device.</p><div id="motion"><p class="telemetry-empty">Connect to see motion.</p></div></div>
 <div id="live-panel" role="tabpanel" aria-labelledby="live-tab" hidden><h2>Real-time ingest visualizer</h2><p class="intro">Watch packets enter the server and dashboard live, inspect arrival timing, and expand raw payloads.</p><div id="live-stream"><p class="telemetry-empty">Connect to see live incoming data.</p></div></div>
+<div id="sim-panel" role="tabpanel" aria-labelledby="sim-tab" hidden><section class="sim-balance" aria-label="Prepaid balance">
+<h2>Prepaid SIM balance</h2>
+<p>Read-only operator queries. A failed check means unknown, not zero.</p>
+<button type="button" id="balance-check">Check balance now</button>
+<p id="balance-status" role="status" aria-live="polite">Select a device to check its prepaid balance.</p>
+<dl id="balance-values"></dl>
+<details><summary>Operator replies</summary><pre id="balance-replies" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre></details>
+<p id="balance-previous"></p>
+</section></div>
 </section></main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="{{ url_for('static', filename='motion.js') }}"></script>
@@ -202,7 +211,7 @@ mapNotice.addTo(map);
 
 const layers=L.featureGroup().addTo(map), $=id=>document.getElementById(id);
 let liveStream=null;
-const views=['map','motion','live'];
+const views=['map','motion','live','sim'];
 function selectView(name){
  for(const view of views){const active=view===name;$(view+'-tab').setAttribute('aria-selected',String(active));$(view+'-tab').tabIndex=active?0:-1;$(view+'-panel').hidden=!active;}
  if(liveStream)liveStream.setActive(name==='live');
