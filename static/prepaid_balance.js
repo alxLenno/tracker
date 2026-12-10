@@ -102,21 +102,48 @@
       stagesEl.append(box);
     }
     const m=diag.modem||{};
-    const makeTile=(title,val,note,hwReq=false)=>{
-      const card=el('div','sim-power-card'+(hwReq?' hw-req':''));
-      card.append(el('small','',title),el('strong','',val),el('span','',note));
+    const makeTile=(title,val,note,badge=null,bars=null)=>{
+      const card=el('div','sim-power-card');
+      const top=el('div','sim-power-top');
+      top.append(el('small','',title));
+      if(badge)top.append(el('span','sim-badge '+badge.tone,badge.text));
+      const valRow=el('div','sim-power-val');
+      if(bars){
+        const bWrap=el('span','sim-bars '+bars.tone);
+        bWrap.setAttribute('aria-label',bars.count+' of 4 signal bars');
+        for(let i=1;i<=4;i++){const bar=document.createElement('i');if(i<=bars.count)bar.className='on';bWrap.append(bar);}
+        valRow.append(bWrap);
+      }
+      valRow.append(el('strong','',val));
+      card.append(top,valRow,el('span','',note));
       powerEl.append(card);
     };
-    const vText=m.supply_mv!=null?(m.supply_mv/1000).toFixed(2)+' V ('+m.supply_mv+' mV)':'Pending modem check';
-    makeTile('Modem supply (AT+CBC)',vText,
-      (diag.last_known_only?'Last known · ':'')+'Voltage at SIM800L rail — regulated supply does not equal battery %');
-    const sigText=m.rssi_dbm!=null?m.rssi_dbm+' dBm (CSQ '+m.csq+'/31)':'Pending modem check';
-    makeTile('Cellular signal (AT+CSQ)',sigText,
-      (m.operator?m.operator+' · ':'')+(m.last_upload_ms?'Last TX: '+m.last_upload_ms+' ms':'Signal strength reported by SIM800L'));
-    makeTile('Battery percentage','Hardware required',
-      'Needs battery-side voltage divider / fuel gauge plus battery type & capacity',true);
-    makeTile('TX current & power peaks','INA226 sensor required',
-      'Needs external shunt monitor (e.g. INA226) to capture brief GSM TX current spikes',true);
+    if(m.supply_mv!=null){
+      const vTone=m.supply_mv<3500?'err':(m.supply_mv<3750||m.supply_mv>4400?'warn':'ok');
+      const vLbl=m.supply_mv<3500?'Critical':m.supply_mv<3750?'Low':m.supply_mv>4400?'High':'Healthy';
+      makeTile('Modem supply',(m.supply_mv/1000).toFixed(2)+' V',
+        (diag.last_known_only?'Last known · ':'')+m.supply_mv+' mV at SIM800L rail (AT+CBC)',{tone:vTone,text:vLbl});
+    }
+    if(m.rssi_dbm!=null){
+      const csq=m.csq??0;
+      const sigBars=m.signal_bars!=null?m.signal_bars:(csq>=20?4:csq>=15?3:csq>=10?2:csq>=1?1:0);
+      const sigLbl=m.signal_label||(csq>=20?'Excellent':csq>=15?'Good':csq>=10?'Fair':csq>=1?'Weak':'No signal');
+      const sigTone=sigBars>=3?'ok':sigBars===2?'warn':'err';
+      makeTile('Cellular signal',sigLbl+' · '+m.rssi_dbm+' dBm',
+        (m.operator?m.operator+' · ':'')+sigBars+'/4 bars · CSQ '+csq+'/31',{tone:sigTone,text:sigLbl},{count:sigBars,tone:sigTone});
+    }
+    if(m.mqtt_session!=null||m.tx_bytes!=null){
+      const kb=m.tx_bytes!=null?((m.tx_bytes+(m.rx_bytes||0))/1024).toFixed(1)+' KB TLS':'Session #'+m.mqtt_session;
+      makeTile('MQTT session & traffic',m.mqtt_session!=null?'Session #'+m.mqtt_session:kb,
+        (m.tx_bytes!=null?'TX '+(m.tx_bytes/1024).toFixed(1)+' KB · RX '+((m.rx_bytes||0)/1024).toFixed(1)+' KB':'')+(m.last_upload_ms?' · Last TX '+m.last_upload_ms+' ms':''),
+        {tone:diag.online?'ok':'warn',text:diag.online?'Active':'Idle'});
+    }
+    if(m.uptime_ms!=null){
+      const mins=Math.floor(m.uptime_ms/60000), hrs=Math.floor(mins/60);
+      const up=hrs>0?hrs+'h '+(mins%60)+'m':mins+' min';
+      makeTile('Modem uptime',up,(m.uart_baud?m.uart_baud+' baud UART · ':'')+(diag.online?'Tracker online':'Last known before disconnect'));
+    }
+    powerEl.hidden=!powerEl.childElementCount;
   }
 
   function render(data){

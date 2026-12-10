@@ -170,10 +170,15 @@
 .sim-stage-ts{font-size:10px;color:#8b9da7;font-variant-numeric:tabular-nums}
 .sim-power-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
 .sim-power-card{background:#0e151a;border:1px solid #243039;border-radius:10px;padding:12px 14px}
+.sim-power-top{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .sim-power-card small{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;font-weight:700}
-.sim-power-card strong{display:block;font-size:18px;font-weight:800;margin:4px 0 3px;color:var(--ink);font-variant-numeric:tabular-nums}
+.sim-power-val{display:flex;align-items:center;gap:10px;margin:6px 0 4px}
+.sim-power-card strong{display:block;font-size:18px;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
 .sim-power-card span{display:block;font-size:11px;color:#8b9da7;line-height:1.45}
-.sim-power-card.hw-req strong{font-size:13px;color:#9eb3be;font-weight:700}
+.sim-bars{display:inline-flex;align-items:flex-end;gap:2.5px;height:16px}
+.sim-bars i{display:block;width:4px;border-radius:1.5px;background:#2a363f}
+.sim-bars i:nth-child(1){height:5px}.sim-bars i:nth-child(2){height:8px}.sim-bars i:nth-child(3){height:12px}.sim-bars i:nth-child(4){height:16px}
+.sim-bars.ok i.on{background:#20a878}.sim-bars.warn i.on{background:#f59e0b}.sim-bars.err i.on{background:#ef4444}
 @media(max-width:760px){.view-tabs{gap:6px;padding:12px}.view-tabs button{min-width:65px;padding:10px 8px;font-size:13px}#sim-panel{padding:20px}.sim-head h2{font-size:22px}#balance-check{width:100%}}
 </style>
 </head>

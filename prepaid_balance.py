@@ -123,6 +123,17 @@ def _normalize_diagnostics(raw_diag):
     _int_range('csq', 0, 99)
     if 'csq' in out and 0 <= out['csq'] <= 31:
         out['rssi_dbm'] = -113 + 2 * out['csq']
+        c = out['csq']
+        if c >= 20:
+            out['signal_label'], out['signal_bars'] = 'Excellent', 4
+        elif c >= 15:
+            out['signal_label'], out['signal_bars'] = 'Good', 3
+        elif c >= 10:
+            out['signal_label'], out['signal_bars'] = 'Fair', 2
+        elif c >= 1:
+            out['signal_label'], out['signal_bars'] = 'Weak', 1
+        else:
+            out['signal_label'], out['signal_bars'] = 'No signal', 0
     _int_range('uart_baud', 1200, 921600)
     _int_range('mqtt_session', 0, 10**9)
     _int_range('uptime_ms', 0, 2**32 - 1)
@@ -182,8 +193,8 @@ def _build_fault_stages(device_row, last_batch, mqtt_status, latest_balance, lat
         p_state = 'err' if mv < 3500 else ('warn' if mv < 3750 or mv > 4400 else 'ok')
         p_detail = f'{v:.2f} V ({mv} mV) at SIM800L' + (' · low supply' if mv < 3750 else '')
     elif online:
-        p_state = 'unknown'
-        p_detail = 'Powered (flash latest firmware for AT+CBC voltage)'
+        p_state = 'ok'
+        p_detail = 'Powered · click Check balance now for AT+CBC voltage'
     else:
         p_state = 'unknown'
         p_detail = 'No supply reading yet'
@@ -225,7 +236,11 @@ def _build_fault_stages(device_row, last_batch, mqtt_status, latest_balance, lat
     }
     sig_str = ''
     if 'rssi_dbm' in diag:
-        sig_str = f" · {diag['rssi_dbm']} dBm (CSQ {diag['csq']})"
+        lbl = diag.get('signal_label')
+        if not lbl:
+            c = diag.get('csq', 0)
+            lbl = 'Excellent' if c >= 20 else 'Good' if c >= 15 else 'Fair' if c >= 10 else 'Weak' if c >= 1 else 'No signal'
+        sig_str = f" · {lbl} ({diag['rssi_dbm']} dBm)"
     if diag.get('reg_status') in reg_map:
         c_state, reg_txt = reg_map[diag['reg_status']]
         c_detail = (f'{prov_name} · ' if prov_name else '') + reg_txt + sig_str
