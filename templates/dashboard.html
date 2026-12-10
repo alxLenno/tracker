@@ -115,10 +115,66 @@
 <style>
 .view-tabs{overflow-x:auto;flex-shrink:0}
 #sim-panel{flex:1;min-height:0;overflow:auto;padding:28px}#sim-panel[hidden]{display:none}
-.sim-balance{max-width:780px}.sim-balance h2{font-size:28px;margin:0 0 12px}.sim-balance p{color:var(--muted);line-height:1.7}
-#balance-check{width:auto;min-width:190px;margin:14px 0}#balance-values{display:grid;grid-template-columns:minmax(100px,140px) 1fr;gap:16px 20px;margin:28px 0}
-#balance-values dt{color:var(--muted)}#balance-values dd{margin:0;font-weight:600;overflow-wrap:anywhere}.sim-balance details{border-top:1px solid var(--line);padding-top:18px}
-@media(max-width:760px){.view-tabs{gap:6px;padding:12px}.view-tabs button{min-width:65px;padding:10px 8px;font-size:13px}#sim-panel{padding:20px}.sim-balance h2{font-size:24px}}
+.sim-balance{max-width:860px}
+.sim-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap;margin-bottom:16px}
+.sim-head h2{font-size:26px;margin:0 0 6px;letter-spacing:-.5px}
+.sim-head p{margin:0;color:var(--muted);font-size:14px;line-height:1.6}
+#balance-check{width:auto;min-width:176px;margin:0;flex-shrink:0}
+.sim-meta-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:20px}
+.sim-provider{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;font-size:12px;font-weight:700;background:#20a87822;color:#7df2c3;border:1px solid #20a87855}
+.sim-provider[hidden]{display:none}
+.sim-status-pill{display:inline-flex;align-items:center;padding:5px 12px;border-radius:999px;font-size:12px;font-weight:600;background:#1c272f;color:var(--muted);border:1px solid var(--line);margin:0}
+.sim-status-pill.ok{background:#20a8781a;color:#9ef5d1;border-color:#20a87844}
+.sim-status-pill.warn{background:#d58b171f;color:#f5c26b;border-color:#d58b1755}
+.sim-status-pill.err{background:#e048481f;color:#ffb4ac;border-color:#e0484855}
+.sim-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px;margin:0 0 20px}
+.sim-card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px;display:flex;flex-direction:column;gap:14px}
+.sim-card.ok{border-color:#20a87855}
+.sim-card.warn{border-color:#d58b1766}
+.sim-card.err{border-color:#e0484866}
+.sim-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sim-card-eyebrow{font-size:11px;letter-spacing:1.4px;font-weight:800;color:var(--muted);text-transform:uppercase}
+.sim-badge{padding:3px 9px;border-radius:999px;font-size:11px;font-weight:700;background:#1c272f;color:var(--muted);border:1px solid var(--line)}
+.sim-badge.ok{background:#20a87826;color:#7df2c3;border-color:#20a87855}
+.sim-badge.warn{background:#d58b1726;color:#f5c26b;border-color:#d58b1755}
+.sim-badge.err{background:#e0484826;color:#ffb4ac;border-color:#e0484855}
+.sim-amount{font-size:32px;font-weight:800;letter-spacing:-1px;line-height:1.15;color:var(--ink);font-variant-numeric:tabular-nums}
+.sim-amount.muted{font-size:20px;color:var(--muted);font-weight:700;letter-spacing:-.2px}
+.sim-facts{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 16px;margin:0;padding-top:12px;border-top:1px solid #24303a;font-size:13px}
+.sim-facts dt{color:var(--muted);font-weight:500}
+.sim-facts dd{margin:0;text-align:right;color:var(--ink);font-weight:600;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.sim-prev{margin:0 0 18px;padding:12px 16px;border-radius:10px;background:#10171d;border:1px solid var(--line);color:var(--muted);font-size:13px;line-height:1.6}
+.sim-prev:empty{display:none}
+.sim-raw{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 18px}
+.sim-raw summary{font-size:14px;font-weight:700;color:var(--ink)}
+.sim-raw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px;margin-top:14px}
+.sim-raw-box{background:#0d1419;border:1px solid #26333c;border-radius:10px;padding:12px 14px}
+.sim-raw-box h3{margin:0 0 8px;font-size:11px;letter-spacing:1.1px;text-transform:uppercase;color:var(--accent)}
+.sim-raw-box pre{margin:0;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace;color:#cddae0}
+.sim-diag-section{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px;margin:0 0 20px}
+.sim-diag-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px}
+.sim-diag-head h3{margin:0;font-size:15px;font-weight:700;color:var(--ink)}
+.sim-diag-head small{font-size:12px;color:var(--muted)}
+.sim-stages{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-bottom:16px}
+.sim-stage{background:#10171d;border:1px solid #2a363f;border-radius:10px;padding:11px 12px;display:flex;flex-direction:column;gap:5px}
+.sim-stage.ok{border-color:#20a87855}
+.sim-stage.warn{border-color:#d58b1766}
+.sim-stage.err{border-color:#e0484877;background:#221215}
+.sim-stage-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.sim-stage-name{font-size:11px;font-weight:800;letter-spacing:.7px;text-transform:uppercase;color:var(--muted)}
+.sim-stage-dot{width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:800;background:#1b262e;color:#8b9da7}
+.sim-stage.ok .sim-stage-dot{background:#123326;color:#7df2c3}
+.sim-stage.warn .sim-stage-dot{background:#38280d;color:#fcd34d}
+.sim-stage.err .sim-stage-dot{background:#d93838;color:#fff}
+.sim-stage-detail{font-size:12px;font-weight:600;color:var(--ink);line-height:1.4;overflow-wrap:anywhere}
+.sim-stage-ts{font-size:10px;color:#8b9da7;font-variant-numeric:tabular-nums}
+.sim-power-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.sim-power-card{background:#0e151a;border:1px solid #243039;border-radius:10px;padding:12px 14px}
+.sim-power-card small{display:block;font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.6px;font-weight:700}
+.sim-power-card strong{display:block;font-size:18px;font-weight:800;margin:4px 0 3px;color:var(--ink);font-variant-numeric:tabular-nums}
+.sim-power-card span{display:block;font-size:11px;color:#8b9da7;line-height:1.45}
+.sim-power-card.hw-req strong{font-size:13px;color:#9eb3be;font-weight:700}
+@media(max-width:760px){.view-tabs{gap:6px;padding:12px}.view-tabs button{min-width:65px;padding:10px 8px;font-size:13px}#sim-panel{padding:20px}.sim-head h2{font-size:22px}#balance-check{width:100%}}
 </style>
 </head>
 <body>
@@ -188,13 +244,22 @@
 <div id="motion-panel" role="tabpanel" aria-labelledby="motion-tab" hidden><h2>Device motion</h2><p class="intro">Movement intensity and peak acceleration from your device.</p><div id="motion"><p class="telemetry-empty">Connect to see motion.</p></div></div>
 <div id="live-panel" role="tabpanel" aria-labelledby="live-tab" hidden><h2>Real-time ingest visualizer</h2><p class="intro">Watch packets enter the server and dashboard live, inspect arrival timing, and expand raw payloads.</p><div id="live-stream"><p class="telemetry-empty">Connect to see live incoming data.</p></div></div>
 <div id="sim-panel" role="tabpanel" aria-labelledby="sim-tab" hidden><section class="sim-balance" aria-label="Prepaid balance">
-<h2>Prepaid SIM balance</h2>
-<p>Read-only operator queries. A failed check means unknown, not zero.</p>
+<div class="sim-head">
+<div><p class="eyebrow">SIM TELEMETRY</p><h2>Prepaid SIM balance</h2><p>Read-only operator queries. A failed check means unknown, not zero.</p></div>
 <button type="button" id="balance-check">Check balance now</button>
-<p id="balance-status" role="status" aria-live="polite">Select a device to check its prepaid balance.</p>
-<dl id="balance-values"></dl>
-<details><summary>Operator replies</summary><pre id="balance-replies" style="white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px"></pre></details>
-<p id="balance-previous"></p>
+</div>
+<div class="sim-meta-bar">
+<span id="balance-provider" class="sim-provider" hidden></span>
+<p id="balance-status" class="sim-status-pill" role="status" aria-live="polite">Select a device to check its prepaid balance.</p>
+</div>
+<div id="balance-values" class="sim-cards"></div>
+<p id="balance-previous" class="sim-prev"></p>
+<section class="sim-diag-section" aria-label="Modem and cloud fault isolation">
+<div class="sim-diag-head"><h3>Fault isolation stages</h3><small id="diag-scope">Power → UART → SIM → Cellular → Internet → TLS / MQTT → Cloud ACK</small></div>
+<div id="diag-stages" class="sim-stages"></div>
+<div id="diag-power" class="sim-power-grid"></div>
+</section>
+<details class="sim-raw"><summary>Raw operator replies</summary><div id="balance-replies" class="sim-raw-grid"></div></details>
 </section></div>
 </section></main>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>

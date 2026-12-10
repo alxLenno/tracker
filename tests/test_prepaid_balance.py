@@ -75,3 +75,70 @@ class BalanceTest(unittest.TestCase):
         self.app.config['PUBLIC_DEMO']=False
         self.assertEqual(self.client.get('/api/balance').status_code,401)
         self.assertEqual(self.client.post('/api/balance',json={'device_id':'other'},headers={'X-API-Key':'test'}).status_code,404)
+
+    def test_live_safaricom_airtime_and_data_bundle_replies_parse_cleanly(self):
+        airtime_text='Airtime Bal: 0.01KSH.Expire date:08-03-2027. Tariff:S-Hook . A SPECIAL NEW offer Awaits you! Dial *131# today and stay connected.'
+        data_text='PrepaidBalanceSubaccount: 0KSh (NO EXPIRY)\nData Bundles: 147MB (NO EXPIRY)\nClick on https://myaccount.safaricom.co.ke/account/usage to view your data usage'
+        raw={
+            'provider':'Safaricom',
+            'airtime':{'status':'response','session':0,'dcs':15,'encoding':'modem-text','hex':airtime_text.encode().hex()},
+            'data':{'status':'response','session':0,'dcs':15,'encoding':'modem-text','hex':data_text.encode().hex()},
+        }
+        parsed=normalize_result(raw)
+        self.assertTrue(parsed['airtime']['confirmed'])
+        self.assertEqual(parsed['airtime']['amounts'],[{'value':0.01,'unit':'KES'}])
+        self.assertEqual(parsed['airtime']['expiry'],'08-03-2027')
+        self.assertEqual(parsed['airtime']['tariff'],'S-Hook')
+
+        self.assertTrue(parsed['data']['confirmed'])
+        self.assertEqual(parsed['data']['amounts'],[{'value':147.0,'unit':'MB'}])
+        self.assertEqual(parsed['data']['expiry'],'No expiry')
+        self.assertFalse(parsed['data']['no_active_bundle'])
+        self.assertEqual(len(parsed['data']['buckets']),2)
+
+        # Verify older stored unparsed_response rows are enriched dynamically on GET /api/balance
+        rid=self.request()
+        stale_payload={
+            'provider':'Safaricom',
+            'airtime':{'status':'unparsed_response','confirmed':False,'text':airtime_text,'amounts':[]},
+            'data':{'status':'unparsed_response','confirmed':False,'text':data_text,'amounts':[]},
+        }
+        with sqlite3.connect(self.db) as db:
+            db.execute('UPDATE balance_checks SET received_at=?, payload=? WHERE request_id=?',
+                       (datetime.now(timezone.utc).isoformat(), json.dumps(stale_payload), rid))
+        live=self.client.get('/api/balance').json['latest']['result']
+        self.assertTrue(live['airtime']['confirmed'])
+        self.assertEqual(live['airtime']['amounts'][0]['value'],0.01)
+        self.assertTrue(live['data']['confirmed'])
+        self.assertEqual(live['data']['amounts'][0]['value'],147.0)
+
+    def test_modem_diagnostics_and_seven_stage_fault_isolation(self):
+        raw=result()
+        raw['diagnostics']={
+            'at_ok':True,'uart_baud':9600,'supply_mv':4120,'csq':20,
+            'sim_status':'ready','reg_status':'registered_home','operator':'Safaricom',
+            'gprs':True,'mqtt_session':3,'uptime_ms':120000,'tx_bytes':5400,'rx_bytes':2100,'last_upload_ms':420,
+        }
+        rid=self.request()
+        store_result(self.db,'tracker-001',rid,json.dumps(raw))
+        resp=self.client.get('/api/balance').json
+        diag=resp['diagnostics']
+        self.assertTrue(diag['online'])
+        self.assertFalse(diag['last_known_only'])
+        self.assertEqual(diag['modem']['supply_mv'],4120)
+        self.assertEqual(diag['modem']['rssi_dbm'],-73)
+        stage_ids=[s['id'] for s in diag['stages']]
+        self.assertEqual(stage_ids,['power','uart','sim','cellular','gprs','mqtt','cloud'])
+        self.assertEqual(diag['stages'][0]['state'],'ok')
+        self.assertIn('4.12 V',diag['stages'][0]['detail'])
+        self.assertIn('-73 dBm',diag['stages'][3]['detail'])
+
+        # When device goes overdue/offline, modem stages are clearly flagged as last_known
+        old=(datetime.now(timezone.utc)-timedelta(minutes=10)).isoformat()
+        with sqlite3.connect(self.db) as db:
+            db.execute('UPDATE devices SET last_seen=? WHERE device_id=?',(old,'tracker-001'))
+        off=self.client.get('/api/balance').json['diagnostics']
+        self.assertFalse(off['online'])
+        self.assertTrue(off['last_known_only'])
+        self.assertTrue(off['stages'][0]['last_known'])
+        self.assertEqual(off['stages'][-1]['state'],'err')

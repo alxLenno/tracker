@@ -74,6 +74,7 @@ static void receiveAck(char *topic,uint8_t *body,unsigned length){
     }
   }
 }
+static uint32_t detectedBaud=9600;
 static void detectBaud(){
   for(uint32_t rate:{9600UL,115200UL,19200UL,38400UL,57600UL,4800UL}){
     uart.updateBaudRate(rate);vTaskDelay(pdMS_TO_TICKS(150));
@@ -83,12 +84,12 @@ static void detectBaud(){
       const uint32_t start=millis();
       while(uint32_t(millis()-start)<1200){
         while(uart.available()){const int ch=uart.read();if(reply.length()<160)reply+=char(ch);}
-        if(reply.indexOf("OK")>=0){Serial.printf("[MODEM] MQTT UART ready at %lu baud.\n",(unsigned long)rate);return;}
+        if(reply.indexOf("OK")>=0){detectedBaud=rate;Serial.printf("[MODEM] MQTT UART ready at %lu baud.\n",(unsigned long)rate);return;}
         vTaskDelay(pdMS_TO_TICKS(10));
       }
     }
   }
-  uart.updateBaudRate(9600);Serial.println("[MODEM] No AT response; check modem power and UART wiring.");
+  detectedBaud=9600;uart.updateBaudRate(9600);Serial.println("[MODEM] No AT response; check modem power and UART wiring.");
 }
 // Keep initialization stages visible without logging SIM/APN/MQTT secrets.
 static bool initializeModem(TinyGsm &modem){
@@ -122,7 +123,7 @@ static void mqttTask(void *){
   mqtt.setKeepAlive(180);mqtt.setSocketTimeout(5);mqtt.setCallback(receiveAck);
   if(!mqtt.setBufferSize(8192)){Serial.println("[MQTT] Packet buffer allocation failed.");while(true)vTaskDelay(pdMS_TO_TICKS(1000));}
   static CompactSample pending[BATCH_CAPACITY];static uint8_t packet[6+20*BATCH_CAPACITY];
-  unsigned count=0,frozen=0;uint32_t sequence=0,lastConnect=0,lastPublish=0,session=0;
+  unsigned count=0,frozen=0;uint32_t sequence=0,lastConnect=0,lastPublish=0,session=0,lastUploadMs=0;
   uint32_t exchangeTx=0,exchangeRx=0,clockBase=0,clockAt=0;
   bool initialized=false,triedConnect=false,published=false;
   uint32_t balanceLastPublish=0;
@@ -160,7 +161,7 @@ static void mqttTask(void *){
     }
     if(balanceRequested&&mqtt.connected()&&!frozen){
       balanceRequested=false;
-      balanceResult=prepaidQuery(modem);
+      balanceResult=prepaidQuery(modem,detectedBaud,session,tcp.tx,tcp.rx,lastUploadMs);
       memcpy(balanceLastId,balanceRequestId,33);
       snprintf(balanceAckTopic,sizeof(balanceAckTopic),"t/%s/a/bal-%s",TRACKER_DEVICE_ID,balanceLastId);
       balanceLastPublish=0;
@@ -217,8 +218,9 @@ static void mqttTask(void *){
       snprintf(expectedAck,sizeof(expectedAck),"t/%s/a/%s",TRACKER_DEVICE_ID,batchId);
     }
     exchangeTx=tcp.tx;exchangeRx=tcp.rx;acknowledged=false;
+    const uint32_t txStart=millis();
     const bool ok=mqtt.publish(publishTopic,packet,6+20*frozen,false);
-    lastPublish=millis();published=true;
+    lastPublish=millis();lastUploadMs=uint32_t(lastPublish-txStart);published=true;
     if(ok)Serial.printf("[MQTT] Published %u records (%u payload bytes); waiting for storage acknowledgement.\n",frozen,6+20*frozen);
     else Serial.println("[MQTT] Publish failed; retaining batch for retry.");
   }
