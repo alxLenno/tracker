@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-constexpr uint8_t TRIG[2]={26,27}, ECHO[2]={34,35};
+constexpr uint8_t TRIG[2]={26,32}, ECHO[2]={34,35};
 // TIMEOUT_US: maximum listening window (35 ms = ~6.0 meters).
 // Even if a close echo is received at 1 ms, the scanner now waits out the FULL
 // timeout window so the furthest signals and late reverberations have dissipated

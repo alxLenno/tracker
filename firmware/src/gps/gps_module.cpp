@@ -9,8 +9,8 @@
 #include "../uploader/uploader.h"
 
 // ── Hardware ──────────────────────────────────────────────────────────────
-constexpr int      GPS_RX_PIN = 32;
-constexpr int      GPS_TX_PIN = 33;
+constexpr int      GPS_RX_PIN = 19;  // ESP32 RX <- NEO-6M TX
+constexpr int      GPS_TX_PIN = -1;  // RX-only (ESP32 does not transmit to NEO-6M)
 constexpr uint32_t GPS_BAUD   = 9600;
 
 HardwareSerial GNSS(2);

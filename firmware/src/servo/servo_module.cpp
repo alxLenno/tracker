@@ -1,5 +1,6 @@
 #include "servo_module.h"
 #include "scanner_module.h"
+#include "../uploader/uploader.h"
 #include <Arduino.h>
 #include <Preferences.h>
 #include <stdlib.h>
@@ -61,6 +62,56 @@ bool servoScanAngle(int degrees) {
 }
 
 static void command(char *line) {
+  if (strcmp(line, "SIM RAW ON") == 0) {
+    setSimRawMode(true);
+    Serial.println("[RAW] Direct SIM800L AT mode ON (MQTT paused). Send AT... commands; send SIM RAW OFF to resume.");
+    return;
+  }
+  if (strcmp(line, "SIM RAW OFF") == 0) {
+    setSimRawMode(false);
+    Serial.println("[RAW] Direct SIM800L AT mode OFF (MQTT resumed).");
+    return;
+  }
+  if (isSimRawMode() && (strncmp(line, "AT", 2) == 0 || strncmp(line, "at", 2) == 0)) {
+    sendSimRawAt(line);
+    return;
+  }
+  if (strcmp(line, "SIM DIAG") == 0) {
+    requestLocalSimDiag(false);
+    Serial.println("[DIAG] Local SIM800L diagnostics queued.");
+    return;
+  }
+  if (strcmp(line, "SIM BALANCE") == 0) {
+    requestLocalSimDiag(true);
+    Serial.println("[DIAG] Local SIM800L diagnostics + USSD balance queued.");
+    return;
+  }
+  if (strcmp(line, "SIM SMS CLEAR") == 0) {
+    requestSimSmsSyncClear();
+    Serial.println("[DIAG] SIM800L SMS archive & memory clear queued.");
+    return;
+  }
+  if (strcmp(line, "SIM PINS") == 0) {
+    int rx = 14, tx = 13;
+    getSimUartPins(rx, tx);
+    Serial.printf("[DIAG] Active SIM800L UART pins: RX=GPIO%d TX=GPIO%d.\n", rx, tx);
+    return;
+  }
+  if (strncmp(line, "SIM PINS ", 9) == 0) {
+    int rx = -1, tx = -1;
+    char extra;
+    if (sscanf(line + 9, "%d %d %c", &rx, &tx, &extra) != 2 ||
+        !isValidSimUartPins(rx, tx)) {
+      Serial.println("[DIAG] Invalid SIM800L pins (avoid 1/3/6-11, RX!=TX, TX cannot be 34-39).");
+      return;
+    }
+    if (requestSimUartPins(rx, tx)) {
+      Serial.printf("[DIAG] SIM800L UART switch queued: RX=GPIO%d TX=GPIO%d.\n", rx, tx);
+    } else {
+      Serial.println("[DIAG] SIM800L UART switch rejected.");
+    }
+    return;
+  }
   if (scannerCommand(line))
     return;
   if (strncmp(line, "SERVO ", 6) == 0 && strcmp(line, "SERVO STATUS") != 0)
@@ -177,7 +228,7 @@ void servoPoll() {
       Serial.printf("[SERVO] Holding calibration pulse %d us.\n", pulseNow);
     }
   }
-  static char line[48];
+  static char line[128];
   static size_t used = 0;
   static bool overflow = false;
   // Bound work so serial input cannot starve MPU acquisition.

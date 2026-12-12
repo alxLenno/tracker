@@ -74,22 +74,22 @@ class MQTTBridgeTest(unittest.TestCase):
         self.bridge.connected=True
         app.extensions['mqtt_bridge']=self.bridge
         api=app.test_client()
-        for bad in (99, 60001, '1000', 100.5):
+        for bad in (199, 60001, '1000', 200.5):
             self.assertEqual(api.post('/api/device-config',json={'device_id':'tracker-001','interval_ms':bad}).status_code,400)
         # Seed one reading so mock client.publish assertion holds
         self.bridge.on_message(self.client,None,self.message)
         self.calls.clear()
-        res=api.post('/api/device-config',json={'device_id':'tracker-001','interval_ms':100})
+        res=api.post('/api/device-config',json={'device_id':'tracker-001','interval_ms':200})
         self.assertEqual(res.status_code,200)
-        self.assertEqual(res.get_json()['interval_ms'],100)
+        self.assertEqual(res.get_json()['interval_ms'],200)
         self.assertTrue(res.get_json()['mqtt_pushed'])
-        self.assertEqual(self.calls[-1],(('t/tracker-001/a/cfg',b'cfg:100'),{'qos':1,'retain':False}))
+        self.assertEqual(self.calls[-1],(('t/tracker-001/a/cfg',b'cfg:200'),{'qos':1,'retain':False}))
         post=api.post('/api/tracker',json={'device_id':'tracker-001','gps':{'fix':True,'latitude':-1.29,'longitude':36.72,'satellites':6,'hdop':1.5}},headers={'X-API-Key':'test'})
         self.assertEqual(post.status_code,201)
-        self.assertEqual(post.headers.get('X-Transmit-Interval-Ms'),'100')
-        self.assertEqual(post.get_json()['interval_ms'],100)
+        self.assertEqual(post.headers.get('X-Transmit-Interval-Ms'),'200')
+        self.assertEqual(post.get_json()['interval_ms'],200)
         pos=api.get('/api/positions').get_json()
-        self.assertEqual(pos['devices'][0]['transmit_interval_ms'],100)
+        self.assertEqual(pos['devices'][0]['transmit_interval_ms'],200)
 
     def test_subsecond_same_epoch_records_decode(self):
         epoch=int(datetime.now(timezone.utc).timestamp())-1

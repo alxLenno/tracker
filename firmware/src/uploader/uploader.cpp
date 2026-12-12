@@ -21,6 +21,24 @@ static HardwareSerial GSM(1);
 QueueHandle_t uploadQueue = nullptr;
 constexpr char HOST[] = "tracker-production-87a1f764.up.railway.app";
 static volatile uint32_t activeIntervalMs = UPLOAD_INTERVAL_MS;
+static int httpRxPin = 16, httpTxPin = 4;
+void requestLocalSimDiag(bool) { Serial.println("[DIAG] Local SIM800L command requires MQTT firmware."); }
+void requestSimSmsSyncClear() { Serial.println("[DIAG] Local SIM800L command requires MQTT firmware."); }
+bool isValidSimUartPins(int rxPin, int txPin) {
+  auto okRx = [](int p){ return p>=0 && p<=39 && p!=1 && p!=3 && !(p>=6 && p<=11) && p!=20 && p!=24 && !(p>=28 && p<=31) && p!=37 && p!=38; };
+  return rxPin != txPin && okRx(rxPin) && okRx(txPin) && txPin < 34;
+}
+bool requestSimUartPins(int rxPin, int txPin) {
+  if (!isValidSimUartPins(rxPin, txPin)) return false;
+  httpRxPin = rxPin; httpTxPin = txPin;
+  Preferences prefs;
+  if (prefs.begin("trk-cfg", false)) { prefs.putInt("sim_rx", rxPin); prefs.putInt("sim_tx", txPin); prefs.end(); }
+  return true;
+}
+void getSimUartPins(int &rxPin, int &txPin) { rxPin = httpRxPin; txPin = httpTxPin; }
+void setSimRawMode(bool) {}
+bool isSimRawMode() { return false; }
+bool sendSimRawAt(const char *) { return false; }
 
 uint32_t getUploadIntervalMs() { return activeIntervalMs; }
 void setUploadIntervalMs(uint32_t ms) {
@@ -246,7 +264,7 @@ void uploaderInit() {
     if (saved >= MIN_UPLOAD_INTERVAL_MS && saved <= MAX_UPLOAD_INTERVAL_MS) activeIntervalMs = saved;
   }
   GSM.setRxBufferSize(8192);
-  GSM.begin(9600,SERIAL_8N1,14,13);
+  GSM.begin(9600,SERIAL_8N1,httpRxPin,httpTxPin);
   uploadQueue=xQueueCreate(8,sizeof(Position));
   if (!uploadQueue || xTaskCreate(uploadTask,"tracker-batch",24576,nullptr,0,nullptr)!=pdPASS) {
     Serial.println("[UPLOAD] Batch task allocation failed."); while(true) delay(1000);

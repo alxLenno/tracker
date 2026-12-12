@@ -7,8 +7,8 @@
 #include "uploader/uploader.h"
 #include "servo/servo_module.h"
 
-constexpr int     I2C_SDA_PIN   = 21;
-constexpr int     I2C_SCL_PIN   = 22;
+constexpr int     I2C_SDA_PIN   = 14;
+constexpr int     I2C_SCL_PIN   = 27;
 constexpr uint32_t SERIAL_BAUD  = 115200;
 constexpr uint32_t REPORT_INTERVAL_MS = 2000;
 

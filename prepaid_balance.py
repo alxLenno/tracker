@@ -36,21 +36,35 @@ def decode_reply(raw, dcs):
 
 
 def _parse_reply_fields(kind, reply):
-    """Extract confirmed amounts and metadata (expiry, tariff, buckets) from decoded USSD text."""
+    """Extract confirmed amounts and metadata (expiry, tariff, buckets) from decoded USSD/SMS text."""
     item = {'confirmed': False, 'amounts': [], 'expiry': None, 'tariff': None, 'buckets': []}
-    if not re.search(r'\b(?:balance|bal|remaining|data\s+bundles?|prepaid\w*balance\w*)\b|no (?:active )?data bundles?', reply, re.I):
-        item['status'] = 'unparsed_response'
-        return item
+    no_bundle_re = re.compile(
+        r'\b(?:no\s+(?:active\s+)?(?:data\s+)?bundles?|do(?:n\'t|\s+not)\s+have\s+(?:any\s+|an?\s+)?(?:active\s+)?(?:data\s+)?bundles?|currently\s+have\s+no\s+(?:active\s+)?(?:data\s+)?bundles?)\b',
+        re.I,
+    )
     balance_text = re.split(r'\b(?:buy|purchase|offers?|dial)\b', reply, maxsplit=1, flags=re.I)[0]
     if re.search(r'(?m)^\s*\d+[.)]\s', balance_text):
         item['status'] = 'interaction_required'
+        return item
+
+    # Detect operator "You will receive SMS shortly" notice when the follow-up SMS did not arrive.
+    if kind == 'data' and re.search(r'\breceive\s+(?:an?\s+)?sms\s+shortly\b', balance_text, re.I) and not re.search(r'\d\s*(?:GB|MB|KB)\b', balance_text, re.I) and not no_bundle_re.search(balance_text):
+        item['status'] = 'sms_not_received'
+        return item
+
+    has_balance_context = bool(
+        re.search(r'\b(?:balance|bal|remaining|bundles?|data|prepaid\w*balance\w*|subaccount|active|valid|expir\w*|all[\s\-]?in[\s\-]?one|daily|weekly|monthly|you\s+have)\b', balance_text, re.I)
+        or no_bundle_re.search(balance_text)
+    )
+    if not has_balance_context:
+        item['status'] = 'unparsed_response'
         return item
 
     # Extract expiry & tariff metadata if present
     exp_match = (
         re.search(r'expir(?:e|y)\s*date\s*[:\-]\s*([^\.\n;]+)', balance_text, re.I)
         or re.search(r'\(\s*(NO\s+EXPIRY)\s*\)', balance_text, re.I)
-        or re.search(r'\bexpires?\s+([^\.\n;]+)', balance_text, re.I)
+        or re.search(r'\b(?:expires?|expiring\s+on|valid\s+(?:till|until|for))\s+([^\.\n;]+)', balance_text, re.I)
     )
     if exp_match:
         exp_val = exp_match.group(1).strip()
@@ -74,8 +88,15 @@ def _parse_reply_fields(kind, reply):
                 raw_lbl, val = m.group(1).strip(), m.group(2).strip()
                 label = re.sub(r'(?<=[a-z])(?=[A-Z])', ' ', raw_lbl)
                 item['buckets'].append({'label': label, 'value': val})
-        item['confirmed'] = bool(item['amounts']) or bool(re.search(r'no (?:active )?data bundles?', reply, re.I))
-        item['no_active_bundle'] = bool(re.search(r'no (?:active )?data bundles?', balance_text, re.I))
+        # Safaricom *544*44# omits the "Data Bundles:" line completely when no bundle is active,
+        # returning only PrepaidBalanceSubaccount + the myaccount.safaricom.co.ke/account/usage footer.
+        safaricom_empty_bundle = (
+            not item['amounts']
+            and bool(re.search(r'\bprepaid\w*balance\w*subaccount\b', balance_text, re.I))
+            and not re.search(r'\bdata\s+bundles?\b', balance_text, re.I)
+        )
+        item['no_active_bundle'] = bool(no_bundle_re.search(balance_text)) or safaricom_empty_bundle
+        item['confirmed'] = bool(item['amounts']) or item['no_active_bundle']
         if item['no_active_bundle']:
             item['amounts'] = []
     else:
@@ -135,12 +156,15 @@ def _normalize_diagnostics(raw_diag):
         else:
             out['signal_label'], out['signal_bars'] = 'No signal', 0
     _int_range('uart_baud', 1200, 921600)
+    _int_range('uart_rx', 0, 39)
+    _int_range('uart_tx', 0, 39)
     _int_range('mqtt_session', 0, 10**9)
     _int_range('uptime_ms', 0, 2**32 - 1)
     _int_range('tx_bytes', 0, 2**32 - 1)
     _int_range('rx_bytes', 0, 2**32 - 1)
     _int_range('last_upload_ms', 0, 600000)
-    for key in ('at_ok', 'gprs'):
+    _int_range('last_ack_age_s', 0, 2**32 - 1)
+    for key in ('at_ok', 'gprs', 'mqtt_connected', 'cloud_ack'):
         if type(raw_diag.get(key)) is bool:
             out[key] = raw_diag[key]
     sim = raw_diag.get('sim_status')
@@ -320,6 +344,8 @@ def normalize_result(raw):
         if not isinstance(value, dict) or value.get('status') not in allowed:
             raise ValueError('Invalid balance status')
         item = {'status': value['status'], 'confirmed': False, 'text': '', 'amounts': []}
+        if isinstance(value.get('sender'), str) and value['sender'].strip():
+            item['sender'] = value['sender'].strip()[:40]
         if value['status'] == 'response':
             text = value.get('hex', '')
             if not isinstance(text, str) or len(text) > 2400 or len(text)%2 or not re.fullmatch('[0-9A-Fa-f]*', text):

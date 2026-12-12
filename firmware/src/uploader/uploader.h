@@ -38,12 +38,20 @@ extern QueueHandle_t uploadQueue;
 // ── Shared timing constants ───────────────────────────────────────────────
 constexpr uint32_t MAX_FIX_AGE_MS         = 5000;
 constexpr uint32_t UPLOAD_INTERVAL_MS     = 60000;
-constexpr uint32_t MIN_UPLOAD_INTERVAL_MS = 100;
+constexpr uint32_t MIN_UPLOAD_INTERVAL_MS = 200;  // Matches u-blox NEO-6M 5 Hz max
 constexpr uint32_t MAX_UPLOAD_INTERVAL_MS = 60000;
 constexpr uint32_t MAX_UPLOAD_AGE_MS      = 60000;
 
 uint32_t getUploadIntervalMs();
 void setUploadIntervalMs(uint32_t ms);
+void requestLocalSimDiag(bool withBalance);
+void requestSimSmsSyncClear();
+bool isValidSimUartPins(int rxPin, int txPin);
+bool requestSimUartPins(int rxPin, int txPin);
+void getSimUartPins(int &rxPin, int &txPin);
+void setSimRawMode(bool enabled);
+bool isSimRawMode();
+bool sendSimRawAt(const char *cmd);
 
 // ── Lifecycle ─────────────────────────────────────────────────────────────
 // Creates the FreeRTOS queue and spawns the upload task.

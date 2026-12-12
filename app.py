@@ -184,8 +184,8 @@ def create_app(config=None):
             interval_ms = data.get("interval_ms")
             if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device):
                 return jsonify(error="Invalid device_id"), 400
-            if type(interval_ms) is not int or not 100 <= interval_ms <= 60000:
-                return jsonify(error="interval_ms must be an integer between 100 and 60000"), 400
+            if type(interval_ms) is not int or not 200 <= interval_ms <= 60000:
+                return jsonify(error="interval_ms must be an integer between 200 and 60000"), 400
             updated_at = datetime.now(timezone.utc).isoformat()
             with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
                 db.execute("""INSERT INTO device_config VALUES (?, ?, ?)
@@ -198,10 +198,10 @@ def create_app(config=None):
         if device:
             if not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", device):
                 return jsonify(error="Invalid device_id"), 400
-            return jsonify(device_id=device, interval_ms=device_interval_ms(device), min_ms=100, max_ms=60000)
+            return jsonify(device_id=device, interval_ms=device_interval_ms(device), min_ms=200, max_ms=60000)
         with sqlite3.connect(app.config["DATABASE"], timeout=10) as db:
             rows = db.execute("SELECT device_id, interval_ms, updated_at FROM device_config ORDER BY device_id").fetchall()
-        return jsonify(configs={d: {"interval_ms": int(ms), "updated_at": ts} for d, ms, ts in rows}, min_ms=100, max_ms=60000)
+        return jsonify(configs={d: {"interval_ms": int(ms), "updated_at": ts} for d, ms, ts in rows}, min_ms=200, max_ms=60000)
 
     @app.get("/api/live-feed")
     def live_feed():

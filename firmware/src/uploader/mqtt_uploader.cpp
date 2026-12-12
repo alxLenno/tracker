@@ -30,6 +30,62 @@ static bool balanceRequested=false,balanceAcknowledged=false;
 static String balanceResult;
 
 static volatile uint32_t activeIntervalMs=UPLOAD_INTERVAL_MS;
+static volatile bool localDiagRequested=false;
+static volatile bool localBalRequested=false;
+static volatile bool localSmsClearRequested=false;
+static volatile bool localPinsRequested=false;
+static volatile bool simRawMode=false;
+static volatile bool simRawCmdPending=false;
+static char simRawCmdBuf[128]={};
+static volatile int activeRxPin=16,activeTxPin=4;
+static volatile int pendingRxPin=16,pendingTxPin=4;
+
+void setSimRawMode(bool enabled){
+  simRawMode=enabled;
+  if(!enabled)simRawCmdPending=false;
+}
+bool isSimRawMode(){return simRawMode;}
+bool sendSimRawAt(const char *cmd){
+  if(!simRawMode||!cmd||!cmd[0]||simRawCmdPending)return false;
+  strncpy(simRawCmdBuf,cmd,sizeof(simRawCmdBuf)-1);
+  simRawCmdBuf[sizeof(simRawCmdBuf)-1]='\0';
+  simRawCmdPending=true;
+  return true;
+}
+
+static bool isValidGpioRx(int p){
+  if(p<0||p>39)return false;
+  if(p==1||p==3||(p>=6&&p<=11)||p==20||p==24||(p>=28&&p<=31)||p==37||p==38)return false;
+  return true;
+}
+static bool isValidGpioTx(int p){
+  return isValidGpioRx(p)&&p<34;
+}
+bool isValidSimUartPins(int rxPin,int txPin){
+  return rxPin!=txPin&&isValidGpioRx(rxPin)&&isValidGpioTx(txPin);
+}
+void getSimUartPins(int &rxPin,int &txPin){
+  rxPin=activeRxPin;txPin=activeTxPin;
+}
+bool requestSimUartPins(int rxPin,int txPin){
+  if(!isValidSimUartPins(rxPin,txPin))return false;
+  pendingRxPin=rxPin;pendingTxPin=txPin;
+  localPinsRequested=true;
+  Preferences prefs;
+  if(prefs.begin("trk-cfg",false)){
+    prefs.putInt("sim_rx",rxPin);
+    prefs.putInt("sim_tx",txPin);
+    prefs.end();
+  }
+  return true;
+}
+void requestLocalSimDiag(bool withBalance){
+  if(withBalance)localBalRequested=true;
+  else localDiagRequested=true;
+}
+void requestSimSmsSyncClear(){
+  localSmsClearRequested=true;
+}
 
 uint32_t getUploadIntervalMs(){return activeIntervalMs;}
 void setUploadIntervalMs(uint32_t ms){
@@ -84,12 +140,12 @@ static void detectBaud(){
       const uint32_t start=millis();
       while(uint32_t(millis()-start)<1200){
         while(uart.available()){const int ch=uart.read();if(reply.length()<160)reply+=char(ch);}
-        if(reply.indexOf("OK")>=0){detectedBaud=rate;Serial.printf("[MODEM] MQTT UART ready at %lu baud.\n",(unsigned long)rate);return;}
+        if(reply.indexOf("OK")>=0){detectedBaud=rate;Serial.printf("[MODEM] MQTT UART ready at %lu baud (RX=GPIO%d, TX=GPIO%d).\n",(unsigned long)rate,int(activeRxPin),int(activeTxPin));return;}
         vTaskDelay(pdMS_TO_TICKS(10));
       }
     }
   }
-  detectedBaud=9600;uart.updateBaudRate(9600);Serial.println("[MODEM] No AT response; check modem power and UART wiring.");
+  detectedBaud=9600;uart.updateBaudRate(9600);Serial.printf("[MODEM] No AT response on RX=GPIO%d TX=GPIO%d; check modem power and UART wiring.\n",int(activeRxPin),int(activeTxPin));
 }
 // Keep initialization stages visible without logging SIM/APN/MQTT secrets.
 static bool initializeModem(TinyGsm &modem){
@@ -118,7 +174,7 @@ static void mqttTask(void *){
   constexpr unsigned MAX_MQTT_RECORDS=20;
   constexpr uint32_t ACK_RETRY_MS=15000;
   TinyGsm modem(uart);CountingClient tcp(modem);VerifiedMQTTTLS tls;
-  tls.setClient(&tcp);tls.setCACert(TRACKER_MQTT_CA);tls.setTimeout(10);tls.setHandshakeTimeout(90);tls.setSessionTimeout(600);tls.setBufferSizes(16384,1024);
+  tls.setClient(&tcp);tls.setCACert(TRACKER_MQTT_CA);tls.setTimeout(10);tls.setHandshakeTimeout(45);tls.setSessionTimeout(600);tls.setBufferSizes(16384,1024);
   PubSubClient mqtt(tls);mqtt.setServer(TRACKER_MQTT_HOST,TRACKER_MQTT_PORT);
   mqtt.setKeepAlive(180);mqtt.setSocketTimeout(5);mqtt.setCallback(receiveAck);
   if(!mqtt.setBufferSize(8192)){Serial.println("[MQTT] Packet buffer allocation failed.");while(true)vTaskDelay(pdMS_TO_TICKS(1000));}
@@ -126,7 +182,9 @@ static void mqttTask(void *){
   unsigned count=0,frozen=0;uint32_t sequence=0,lastConnect=0,lastPublish=0,session=0,lastUploadMs=0;
   uint32_t exchangeTx=0,exchangeRx=0,clockBase=0,clockAt=0;
   bool initialized=false,triedConnect=false,published=false;
-  uint32_t balanceLastPublish=0;
+  uint8_t ackRetries=0;
+  uint32_t balanceLastPublish=0,lastAckAt=0;
+  char lastErr[96]={};
   char bootId[17],batchId[40],publishTopic[192],subscription[160];
   snprintf(bootId,sizeof(bootId),"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
   snprintf(subscription,sizeof(subscription),"t/%s/a/+",TRACKER_DEVICE_ID);
@@ -148,11 +206,84 @@ static void mqttTask(void *){
     }
     if(mqtt.connected())mqtt.loop();
     if(acknowledged&&frozen){
+      lastAckAt=millis();lastErr[0]=0;ackRetries=0;
       Serial.printf("[MQTT] Stored batch: records=%u; TX=%lu RX=%lu encrypted bytes; session=%lu.\n",frozen,
                     (unsigned long)(tcp.tx-exchangeTx),(unsigned long)(tcp.rx-exchangeRx),(unsigned long)session);
       memmove(pending,pending+frozen,(count-frozen)*sizeof(CompactSample));count-=frozen;frozen=0;
       acknowledged=false;expectedAck[0]=0;
       if(count>0)published=false; // Immediately drain remaining backlog in small chunks.
+    }
+
+    auto emitLocalDiag=[&](){
+      const bool ackOk=lastAckAt>0;
+      const uint32_t ackAgeS=ackOk?uint32_t(millis()-lastAckAt)/1000:0;
+      String d=prepaidDiagnostics(modem,detectedBaud,session,tcp.tx,tcp.rx,lastUploadMs,mqtt.connected(),lastErr,ackOk,ackAgeS,int(activeRxPin),int(activeTxPin));
+      Serial.print("@SIMDIAG,");Serial.println(d);
+    };
+
+    static bool rawWasOn=false;
+    if(simRawMode){
+      if(!rawWasOn){
+        if(mqtt.connected())mqtt.disconnect();
+        tls.stop();
+        rawWasOn=true;
+      }
+      if(simRawCmdPending){
+        uart.print(simRawCmdBuf);
+        uart.print("\r\n");
+        Serial.printf("[AT>>] %s\n",simRawCmdBuf);
+        simRawCmdPending=false;
+      }
+      static String rawLine;
+      while(uart.available()){
+        char c=char(uart.read());
+        if(c=='\r')continue;
+        if(c=='\n'){
+          if(rawLine.length()){Serial.printf("[AT<<] %s\n",rawLine.c_str());rawLine="";}
+        }else if(rawLine.length()<240){
+          rawLine+=c;
+        }
+      }
+      vTaskDelay(pdMS_TO_TICKS(10));
+      continue;
+    }
+    rawWasOn=false;
+
+    if(localPinsRequested){
+      localPinsRequested=false;
+      const int newRx=pendingRxPin,newTx=pendingTxPin;
+      if(isValidSimUartPins(newRx,newTx)){
+        if(mqtt.connected())mqtt.disconnect();
+        tls.stop();
+        uart.end();
+        activeRxPin=newRx;activeTxPin=newTx;
+        uart.setRxBufferSize(8192);
+        uart.begin(9600,SERIAL_8N1,activeRxPin,activeTxPin);
+        initialized=false;triedConnect=false;published=false;lastErr[0]=0;
+        Serial.printf("[MODEM] Reconfigured SIM800L UART to RX=GPIO%d, TX=GPIO%d; probing baud...\n",int(activeRxPin),int(activeTxPin));
+        detectBaud();
+        emitLocalDiag();
+      }
+    }
+
+    if(localSmsClearRequested){
+      localSmsClearRequested=false;
+      if(!mqtt.connected())tls.stop();
+      if(!modem.testAT()){detectBaud();initialized=false;}
+      prepaidSyncAndClearSms(modem);
+    }
+    if(localDiagRequested){
+      localDiagRequested=false;
+      emitLocalDiag();
+    }
+    if(localBalRequested){
+      localBalRequested=false;
+      if(!mqtt.connected())tls.stop();
+      if(!modem.testAT()){detectBaud();initialized=false;}
+      const bool ackOk=lastAckAt>0;
+      const uint32_t ackAgeS=ackOk?uint32_t(millis()-lastAckAt)/1000:0;
+      String b=prepaidQuery(modem,detectedBaud,session,tcp.tx,tcp.rx,lastUploadMs,mqtt.connected(),lastErr,ackOk,ackAgeS,int(activeRxPin),int(activeTxPin));
+      Serial.print("@SIMBAL,");Serial.println(b);
     }
 
     if(balanceAcknowledged){
@@ -161,7 +292,10 @@ static void mqttTask(void *){
     }
     if(balanceRequested&&mqtt.connected()&&!frozen){
       balanceRequested=false;
-      balanceResult=prepaidQuery(modem,detectedBaud,session,tcp.tx,tcp.rx,lastUploadMs);
+      const bool ackOk=lastAckAt>0;
+      const uint32_t ackAgeS=ackOk?uint32_t(millis()-lastAckAt)/1000:0;
+      balanceResult=prepaidQuery(modem,detectedBaud,session,tcp.tx,tcp.rx,lastUploadMs,true,lastErr,ackOk,ackAgeS,int(activeRxPin),int(activeTxPin));
+      Serial.print("@SIMBAL,");Serial.println(balanceResult);
       memcpy(balanceLastId,balanceRequestId,33);
       snprintf(balanceAckTopic,sizeof(balanceAckTopic),"t/%s/a/bal-%s",TRACKER_DEVICE_ID,balanceLastId);
       balanceLastPublish=0;
@@ -174,35 +308,50 @@ static void mqttTask(void *){
     if(!mqtt.connected()){
       if(triedConnect&&uint32_t(now-lastConnect)<30000)continue;
       triedConnect=true;lastConnect=now;tls.stop();
+      if(initialized&&!modem.testAT()){
+        Serial.println("[MODEM] Modem lost AT sync; re-detecting baud and re-initializing.");
+        initialized=false;
+        detectBaud();
+      }
       if(!initialized){
-        if(!initializeModem(modem)){Serial.println("[MQTT] Modem init failed; retry in 30 seconds.");detectBaud();continue;}
+        if(!initializeModem(modem)){snprintf(lastErr,sizeof(lastErr),"Modem AT init failed");Serial.println("[MQTT] Modem init failed; retry in 30 seconds.");emitLocalDiag();detectBaud();continue;}
         if(strlen(TRACKER_SIM_PIN))modem.simUnlock(TRACKER_SIM_PIN);
         initialized=true;
       }
       Serial.println("[MODEM] Checking cellular registration.");
-      if(!modem.isNetworkConnected()&&!modem.waitForNetwork(60000L)){Serial.println("[MQTT] Waiting for cellular registration.");continue;}
+      if(!modem.isNetworkConnected()&&!modem.waitForNetwork(60000L)){snprintf(lastErr,sizeof(lastErr),"Cellular registration failed");Serial.println("[MQTT] Waiting for cellular registration.");emitLocalDiag();continue;}
       Serial.println("[MODEM] Cellular registered; checking GPRS data connection.");
-      if(!modem.isGprsConnected()&&!modem.gprsConnect(TRACKER_APN,TRACKER_APN_USER,TRACKER_APN_PASSWORD)){Serial.println("[MQTT] GPRS connection failed.");continue;}
+      if(!modem.isGprsConnected()&&!modem.gprsConnect(TRACKER_APN,TRACKER_APN_USER,TRACKER_APN_PASSWORD)){snprintf(lastErr,sizeof(lastErr),"GPRS connection failed");Serial.println("[MQTT] GPRS connection failed.");emitLocalDiag();continue;}
       Serial.println("[MODEM] GPRS data connected.");
       if(!count)continue; // Network setup can run before the first scheduled sample.
-      if(!clockEpoch(modem,pending[count-1],clockBase)){Serial.println("[MQTT] Valid clock required for verified TLS.");continue;}
+      if(!clockEpoch(modem,pending[count-1],clockBase)){snprintf(lastErr,sizeof(lastErr),"Valid clock required for TLS");Serial.println("[MQTT] Valid clock required for verified TLS.");emitLocalDiag();continue;}
       clockAt=millis();tls.setX509Time(clockBase);
       const uint32_t beforeTx=tcp.tx,beforeRx=tcp.rx;
-      if(!tls.connect(TRACKER_MQTT_HOST,TRACKER_MQTT_PORT)){Serial.println("[MQTT] Verified TLS connection failed.");continue;}
+      if(!tls.connect(TRACKER_MQTT_HOST,TRACKER_MQTT_PORT)){tls.stop();snprintf(lastErr,sizeof(lastErr),"Verified TLS handshake failed");Serial.println("[MQTT] Verified TLS connection failed.");emitLocalDiag();continue;}
       if(!mqtt.connect(TRACKER_DEVICE_ID,TRACKER_MQTT_USER,TRACKER_MQTT_PASSWORD)){
-        Serial.printf("[MQTT] Broker connection rejected: %d.\n",mqtt.state());tls.stop();continue;
+        snprintf(lastErr,sizeof(lastErr),"MQTT broker rejected (%d)",mqtt.state());
+        Serial.printf("[MQTT] Broker connection rejected: %d.\n",mqtt.state());tls.stop();emitLocalDiag();continue;
       }
-      if(!mqtt.subscribe(subscription,1)){Serial.println("[MQTT] Ack subscription failed.");mqtt.disconnect();tls.stop();continue;}
-      ++session;
+      if(!mqtt.subscribe(subscription,1)){snprintf(lastErr,sizeof(lastErr),"MQTT ACK subscription failed");Serial.println("[MQTT] Ack subscription failed.");mqtt.disconnect();tls.stop();emitLocalDiag();continue;}
+      ++session;lastErr[0]=0;ackRetries=0;
       Serial.printf("[MQTT] Persistent session %lu connected; setup TX=%lu RX=%lu encrypted bytes.\n",(unsigned long)session,
                     (unsigned long)(tcp.tx-beforeTx),(unsigned long)(tcp.rx-beforeRx));
+      emitLocalDiag();
       published=false;
     }
     if(!count)continue;
     const uint32_t intervalMs=getUploadIntervalMs();
     const uint32_t waitMs=frozen?(intervalMs>ACK_RETRY_MS?intervalMs:ACK_RETRY_MS):intervalMs;
     if(published&&uint32_t(millis()-lastPublish)<waitMs)continue;
+    if(frozen&&published&&!acknowledged&&ackRetries>=3){
+      Serial.println("[MQTT] No ACK after 3 attempts; reconnecting TLS/MQTT session.");
+      snprintf(lastErr,sizeof(lastErr),"ACK timeout; reconnecting MQTT");
+      mqtt.disconnect();tls.stop();
+      ackRetries=0;published=false;triedConnect=false;
+      continue;
+    }
     if(!frozen){
+      ackRetries=0;
       frozen=count<MAX_MQTT_RECORDS?count:MAX_MQTT_RECORDS;
       memcpy(packet,"TRK1",4);put16(packet+4,frozen);
       uint32_t previous=0;bool valid=true;
@@ -221,6 +370,7 @@ static void mqttTask(void *){
     const uint32_t txStart=millis();
     const bool ok=mqtt.publish(publishTopic,packet,6+20*frozen,false);
     lastPublish=millis();lastUploadMs=uint32_t(lastPublish-txStart);published=true;
+    if(ackRetries<255)++ackRetries;
     if(ok)Serial.printf("[MQTT] Published %u records (%u payload bytes); waiting for storage acknowledgement.\n",frozen,6+20*frozen);
     else Serial.println("[MQTT] Publish failed; retaining batch for retry.");
   }
@@ -229,16 +379,19 @@ void uploaderInit(){
   Preferences prefs;
   if(prefs.begin("trk-cfg",true)){
     const uint32_t saved=prefs.getULong("interval_ms",UPLOAD_INTERVAL_MS);
+    const int savedRx=prefs.getInt("sim_rx",16);
+    const int savedTx=prefs.getInt("sim_tx",4);
     prefs.end();
     if(saved>=MIN_UPLOAD_INTERVAL_MS&&saved<=MAX_UPLOAD_INTERVAL_MS)activeIntervalMs=saved;
+    if(isValidSimUartPins(savedRx,savedTx)){activeRxPin=savedRx;activeTxPin=savedTx;pendingRxPin=savedRx;pendingTxPin=savedTx;}
   }
   snprintf(cfgTopic,sizeof(cfgTopic),"t/%s/a/cfg",TRACKER_DEVICE_ID);
   snprintf(balanceCommandTopic,sizeof(balanceCommandTopic),"t/%s/a/balance",TRACKER_DEVICE_ID);
-  uart.setRxBufferSize(8192);uart.begin(9600,SERIAL_8N1,14,13);
+  uart.setRxBufferSize(8192);uart.begin(9600,SERIAL_8N1,activeRxPin,activeTxPin);
   uploadQueue=xQueueCreate(256,sizeof(Position));
   if(!uploadQueue||xTaskCreate(mqttTask,"tracker-mqtt",24576,nullptr,0,nullptr)!=pdPASS){
     Serial.println("[MQTT] Task allocation failed.");while(true)delay(1000);
   }
-  Serial.printf("[MQTT] Compact reports every %lu ms over persistent verified TLS; server-configurable (100..60000 ms).\n",(unsigned long)activeIntervalMs);
+  Serial.printf("[MQTT] Compact reports every %lu ms over persistent verified TLS; SIM800L UART RX=GPIO%d TX=GPIO%d.\n",(unsigned long)activeIntervalMs,int(activeRxPin),int(activeTxPin));
 }
 #endif

@@ -196,12 +196,11 @@
 
 <section class="route-recorder" aria-label="Transmission interval">
 <h2>Transmission interval</h2>
-<label for="interval-preset">Preset (100 ms – 1 min)</label>
+<label for="interval-preset">Preset (200 ms – 1 min · NEO-6M rates)</label>
 <select id="interval-preset">
-<option value="100">100 ms</option>
-<option value="250">250 ms</option>
-<option value="500">500 ms</option>
-<option value="1000">1 s (1000 ms)</option>
+<option value="200">200 ms (5 Hz · NEO-6M max)</option>
+<option value="500">500 ms (2 Hz)</option>
+<option value="1000">1 s (1000 ms · NEO-6M 1 Hz)</option>
 <option value="2000">2 s</option>
 <option value="5000">5 s</option>
 <option value="10000">10 s</option>
@@ -209,9 +208,9 @@
 <option value="60000" selected>60 s (1 min)</option>
 </select>
 <label for="interval-ms">Custom interval (ms)</label>
-<input id="interval-ms" type="number" min="100" max="60000" step="100" value="60000">
+<input id="interval-ms" type="number" min="200" max="60000" step="100" value="60000">
 <button type="button" id="interval-save">Apply interval</button>
-<p id="interval-status" role="status" aria-live="polite">Range: 100 ms to 60,000 ms. Pushed immediately over MQTT or on next HTTP upload.</p>
+<p id="interval-status" role="status" aria-live="polite">Range: 200 ms (NEO-6M 5 Hz max) to 60,000 ms. 1 s matches NEO-6M 1 Hz default.</p>
 </section>
 <section class="route-recorder" aria-label="Route recording and playback">
 <h2>Route recordings</h2>
@@ -544,7 +543,7 @@ $('interval-ms').oninput=()=>{intervalDirty=true;};
 $('interval-save').onclick=async()=>{
  const deviceId=$('device').value||(devices.length===1?devices[0].device_id:'tracker-001');
  const ms=Math.round(Number($('interval-ms').value));
- if(!Number.isInteger(ms)||ms<100||ms>60000){$('interval-status').textContent='Enter an integer between 100 and 60000 ms.';return;}
+ if(!Number.isInteger(ms)||ms<200||ms>60000){$('interval-status').textContent='Enter an integer between 200 and 60000 ms (NEO-6M max 5 Hz).';return;}
  $('interval-save').disabled=true;$('interval-status').textContent='Saving '+ms+' ms for '+deviceId+'…';
  try{
   const headers={'Content-Type':'application/json'};if(!publicDemo&&key)headers['X-API-Key']=key;
